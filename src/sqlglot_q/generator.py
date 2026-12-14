@@ -1744,12 +1744,30 @@ class QGenerator(Generator):
 
     def case_sql(self, node: exp.Case) -> str:
         default = node.args.get("default")
+        while node.this is None and isinstance(unparen(default), (exp.Case, exp.Nullif, exp.If)):
+            if not isinstance(unparen(default), exp.Case):
+                default = as_case(unparen(default))
+            if default.this is not None:
+                break
+            # CASE ... ELSE CASE WHEN ... END END is one CASE, as the reader
+            # reads ?[c;a;?[d;b;e]] back: written as that one, so it settles.
+            inner = unparen(default)
+            node = exp.Case(
+                ifs=[w.copy() for w in node.args["ifs"]] + [w.copy() for w in inner.args["ifs"]],
+                default=inner.args.get("default"),
+            )
+            default = node.args.get("default")
         branches = [w.args["true"] for w in node.args["ifs"]] + [default]
-        known = next((b for b in branches if b is not None and not isinstance(b, exp.Null)), None)
+        present = [b is not None and not isinstance(b, exp.Null) for b in branches]
 
-        def value(b) -> str:
+        def value(b, at: int) -> str:
             if b is not None and not isinstance(b, exp.Null):
                 return self.sql(b)
+            # The type of the nearest value after it, else before it: the
+            # same whether a CASE in an ELSE is written nested or flat.
+            after = [branches[j] for j in range(at + 1, len(branches)) if present[j]]
+            before = [branches[j] for j in range(at - 1, -1, -1) if present[j]]
+            known = (after or before or [None])[0]
             # No ELSE, or THEN NULL: a null of the other branches' type, so
             # ?[...] does not mix a long null into a symbol column.
             if known is None:
@@ -1777,8 +1795,8 @@ class QGenerator(Generator):
             # ?[...] cannot pick between strings: each row picks with $[...].
             text = self.text_rows(default) if default is not None else '(count i)#enlist ""'
         else:
-            text = value(default)
-        for when in reversed(node.args["ifs"]):
+            text = value(default, len(branches) - 1)
+        for at, when in reversed(list(enumerate(node.args["ifs"]))):
             cond = when.this
             if subject is not None:
                 cond = exp.EQ(this=subject.copy(), expression=cond.copy())
@@ -1786,7 +1804,7 @@ class QGenerator(Generator):
                 then = self.text_rows(when.args["true"])
                 text = f"{TEXT_PICK}[{self.condition(cond)};{then};{text}]"
             else:
-                text = f"?[{self.condition(cond)};{value(when.args['true'])};{text}]"
+                text = f"?[{self.condition(cond)};{value(when.args['true'], at)};{text}]"
         return text
 
     def text_rows(self, node: exp.Expr) -> str:
@@ -2362,6 +2380,27 @@ def constraints(node: exp.Expr) -> list[exp.Expr]:
         cond, value = known
         return constraints(cond.copy() if value else exp.Not(this=cond.copy()))
     return [node]
+
+
+def as_case(node: exp.Expr) -> exp.Case:
+    """NULLIF(a, b) and IF(c, a, b) as the CASE they are."""
+    if isinstance(node, exp.Nullif):
+        return exp.Case(
+            ifs=[
+                exp.If(
+                    this=exp.EQ(this=node.this.copy(), expression=node.expression.copy()),
+                    true=exp.Null(),
+                )
+            ],
+            default=node.this.copy(),
+        )
+    if isinstance(node, exp.If):
+        otherwise = node.args.get("false")
+        return exp.Case(
+            ifs=[exp.If(this=node.this.copy(), true=node.args["true"].copy())],
+            default=otherwise.copy() if otherwise is not None else None,
+        )
+    return node
 
 
 def null_cast(node: exp.Expr) -> bool:

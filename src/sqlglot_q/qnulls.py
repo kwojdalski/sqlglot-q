@@ -52,6 +52,12 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
     """The tree with q's comparisons read as never-unknown SQL."""
     while isinstance(node, exp.Paren):
         node = node.this
+    if isinstance(node, (*ORDERED, exp.EQ, exp.NEQ, exp.Escape, *CONTAINS)) or node.meta.get(
+        "guarded"
+    ):
+        # Its operands are values, whatever the comparison is: CAST(n > 3
+        # AS INT) = 0 compares q's boolean n>3, which is 0b on a null.
+        operands(node)
     if node.meta.get("guarded"):
         # The generator's guard: SQL's own comparison where SQL keeps rows on
         # it; as a value (and under NOT), false on a null, not unknown.
@@ -84,6 +90,16 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
 
 
 FILTERS = ("where", "having", "qualify")
+
+
+def operands(node: exp.Expr) -> None:
+    """Read a comparison's sides as values, through a guard's NOT."""
+    while isinstance(node, (exp.Not, exp.Paren)):
+        node = node.this
+    if isinstance(node, exp.Escape):
+        node = node.this.this if isinstance(node.this, exp.Paren) else node.this
+    if isinstance(node, (*ORDERED, exp.EQ, exp.NEQ, *CONTAINS)):
+        walk(node)
 
 
 def walk(node: exp.Expr) -> exp.Expr:

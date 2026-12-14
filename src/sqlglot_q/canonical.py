@@ -18,6 +18,10 @@ SLOTS = ("this", "expression", "low", "high")
 def compound(node: exp.Expr) -> bool:
     if isinstance(node, exp.Neg):
         return not isinstance(node.this, exp.Literal)
+    if isinstance(node, exp.DateDiff) and (node.text("unit") or "DAY").upper() in ("DAY", "DAYS"):
+        # DATE_DIFF in days is q's subtraction of two dates, and is read
+        # back as one: an operand parenthesised as a subtraction is.
+        return True
     return isinstance(node, COMPOUND)
 
 

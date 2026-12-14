@@ -79,6 +79,15 @@ QUERIES = [
     "SELECT n FROM t WHERE UPPER(s) NOT LIKE 'A%'",
     "SELECT n FROM t WHERE LOWER(s) LIKE 'A%'",
     "SELECT n FROM t WHERE LOWER(g) < 'b'",
+    # A nested CASE or NULLIF takes its typed null from a branch that has a
+    # type, and reads back flattened, so the round trip settles.
+    "SELECT CASE WHEN o > 2 THEN NULL ELSE CASE WHEN n > 1 THEN NULL ELSE x END END AS z FROM t",
+    "SELECT NULLIF(CASE WHEN o > 1 THEN NULL ELSE s END, 'a') AS z FROM t",
+    # A day difference under + is parenthesised the same way both directions.
+    "SELECT DATE_DIFF('day', d, DATE '2024-03-01') + 1 AS z FROM t",
+    # A comparison under a CAST in WHERE: the guard and its reading settle.
+    "SELECT o FROM t WHERE CAST(n < 3 AS INT) = 1",
+    "SELECT o FROM t WHERE CAST(n > 3 AS INT) = 0",
 ]
 
 ONE_WAY: set[str] = set()
@@ -108,6 +117,9 @@ READ_RUN = [
     'select from t where (lower s) like "A*"',
     'select from t where (lower s) like "a*"',
     "select a:count (n+1) where not null (n+1) from t",
+    # n>3 under a cast is q's boolean, 0b on a null: four rows, not three.
+    "select o from t where (`int$n>3)=0",
+    "select o from t where (n>3)=0b",
 ]
 
 

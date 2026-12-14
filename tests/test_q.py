@@ -509,6 +509,16 @@ class TestSixthSweepReading(unittest.TestCase):
     def read(self, q: str) -> str:
         return sqlglot.parse_one(q, read="q").sql("duckdb")
 
+    def test_comparison_under_a_value_in_where_is_two_valued(self):
+        self.assertEqual(
+            self.read("select o from t where (`int$n>3)=0"),
+            "SELECT o FROM t WHERE CAST(COALESCE(n > 3, FALSE) AS INT) = 0",
+        )
+        self.assertEqual(
+            self.read("select o from t where (n>3)=0b"),
+            "SELECT o FROM t WHERE COALESCE(n > 3, FALSE) = FALSE",
+        )
+
     def test_half_even_cast_of_a_float_literal_is_a_double(self):
         self.assertEqual(
             self.read(
