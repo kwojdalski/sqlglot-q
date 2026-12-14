@@ -1644,6 +1644,10 @@ class QGenerator(Generator):
             # q has no null boolean, and `boolean$0N is 1b: a long null is
             # not zero. SQL's NULL is never true, so false is the closest.
             return "0b"
+        if kind == exp.DataType.Type.DECIMAL and not isinstance(node.this, exp.Null):
+            # CAST(1.23456 AS DECIMAL) is 1.235: rounded to its scale (3 by
+            # default), where q's float keeps every digit.
+            return self.refuse("CAST to DECIMAL rounds to its scale: q has no decimal type")
         arg = self.operand(node.this)
         if kind in TEXT:
             return f"`${TEXT_OF} {arg}" if self.symbols else f"{TEXT_OF} {arg}"
@@ -2522,8 +2526,8 @@ def q_comparison(node: exp.Coalesce):
     want = node.expressions[0].this
     if isinstance(cmp, (*ORDERED, exp.EQ)) and null_result(cmp) is want:
         return cmp
-    if isinstance(cmp, CONTAINS) and want is False:
-        return cmp
+    if isinstance(cmp, (*CONTAINS, exp.Escape)) and want is False:
+        return cmp  # s LIKE p ESCAPE e too: 0N like is 0b
     return None
 
 

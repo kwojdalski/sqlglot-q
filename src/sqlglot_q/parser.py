@@ -115,7 +115,10 @@ from sqlglot_q.temporal import interval, span_nanoseconds
 
 SPREAD = "{(count x)#y}"
 SPREAD_ENLIST = "{(count x)#enlist y}"  # string mode: "ab" is one value, not two
-CASTS = {name: kind for kind, (name, _) in TYPES.items()}
+CASTS: dict = {}
+for _kind, (_name, _) in TYPES.items():
+    CASTS.setdefault(_name, _kind)  # `float$ is DOUBLE, not the DECIMAL after it
+CASTS["short"] = exp.DataType.Type.SMALLINT  # q's short is 16 bits
 CASTS["symbol"] = exp.DataType.Type.VARCHAR
 
 AGGREGATES = {"sum": exp.Sum, "avg": exp.Avg, "min": exp.Min, "max": exp.Max}
@@ -1594,6 +1597,8 @@ class Statement:
             for side in (bare(left), bare(right)):
                 parts += side.expressions if isinstance(side, Joins) else [side]
             return Joins(expressions=parts)
+        if op == "#" and isinstance(bare(left), exp.Literal) and bare(left).this == "0":
+            return NoneOf(this=right)  # 0#o: no items of o, for first 0#o
         if op == "#" and isinstance(bare(left), exp.Count) and isinstance(right, (Enlisted, Chars)):
             inner = right.this if isinstance(right, Enlisted) else right
             return PerRow(this=inner)
@@ -2063,6 +2068,12 @@ class Renamed(exp.Expression):
 
 class TypedNull(exp.Expression):
     """v 0N: a null of v's type."""
+
+    arg_types = {"this": True}
+
+
+class NoneOf(exp.Expression):
+    """0#x: none of x's items; first of it is a null of x's type (ROLLUP's)."""
 
     arg_types = {"this": True}
 
@@ -2920,6 +2931,8 @@ def tidy(node: exp.Expr) -> exp.Expr:
             return exp.Boolean(this=not inner.this)
         if isinstance(inner, exp.Not) and condition_like(bare(inner.this)):
             return bare(inner.this)
+    if isinstance(node, exp.First) and isinstance(bare(node.this), NoneOf):
+        return exp.Null()  # first 0#o: a null of o's type
     if isinstance(node, exp.Case) and isinstance(node.args.get("default"), exp.Null):
         node.set("default", None)
     return node

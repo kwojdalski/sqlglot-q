@@ -449,6 +449,14 @@ class TestSixthSweep(Validator):
             'select z:{(count x)#y}[i;not "abc"~"abc"] from t',
         )
 
+    def test_decimal_cast_is_refused(self):
+        with self.assertRaises(sqlglot.errors.UnsupportedError):
+            sqlglot.transpile(
+                "SELECT CAST(x AS DECIMAL(10, 2)) AS c FROM t",
+                write="q",
+                unsupported_level=sqlglot.ErrorLevel.RAISE,
+            )
+
     def test_having_aggregate_keeps_its_filter(self):
         self.validate(
             "SELECT g, COUNT(*) AS c FROM t GROUP BY g HAVING SUM(o) FILTER (WHERE n > 1) > 1",
@@ -600,6 +608,23 @@ class TestSixthSweepReading(unittest.TestCase):
         )
         self.assertEqual(
             self.read("select from t where o<=n"), "SELECT * FROM t WHERE (o <= n) OR (o IS NULL)"
+        )
+
+    def test_cast_types_read(self):
+        self.assertEqual(
+            self.read("select c:`float$n from t"), "SELECT CAST(n AS DOUBLE) AS c FROM t"
+        )
+        self.assertEqual(
+            self.read("select c:`short$n from t"), "SELECT CAST(ROUND(n) AS SMALLINT) AS c FROM t"
+        )
+
+    def test_rollup_reads_back(self):
+        self.assertEqual(
+            self.read(
+                "(0!select c:sum {$[all null x;x 0N;x]} o by g from t),"
+                "(select g:first 0#g, c:sum {$[all null x;x 0N;x]} o from t)"
+            ),
+            "SELECT g, SUM(o) AS c FROM t GROUP BY g UNION ALL SELECT NULL AS g, SUM(o) AS c FROM t",
         )
 
     def test_sort_on_returned_columns(self):
