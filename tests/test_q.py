@@ -438,6 +438,12 @@ class TestSixthSweep(Validator):
             "?[null 2;(?[null o;n;?[null n;o;o&n]]);(?[null o;n;?[null n;o;o&n]])&2]] from t",
         )
 
+    def test_constant_group_key_is_spread(self):
+        self.validate(
+            "SELECT COUNT(*) AS c FROM t GROUP BY 'Ab', g",
+            "select c from (0!select c:count i by k0:{(count x)#y}[i;`Ab], g from t)",
+        )
+
     def test_null_boolean_is_one_token(self):
         self.validate("SELECT CAST(NULL AS BOOLEAN) AS u", "([] u:enlist 0b)")
         self.validate(
@@ -528,6 +534,17 @@ class TestSixthSweep(Validator):
 class TestSixthSweepReading(unittest.TestCase):
     def read(self, q: str) -> str:
         return sqlglot.parse_one(q, read="q").sql("duckdb")
+
+    def test_string_spread_and_string_key(self):
+        self.assertEqual(
+            self.read('select c:count i by k0:{(count x)#enlist y}[i;"ab"] from t'),
+            "SELECT 'ab' AS k0, COUNT(*) AS c FROM t GROUP BY 'ab'",
+        )
+        # A string key with no aggregate beside it: read, not a crash.
+        self.assertEqual(
+            self.read('select o by k0:"ab" from t'),
+            "SELECT 'ab' AS k0, ARRAY_AGG(o) AS o FROM t GROUP BY 'ab'",
+        )
 
     def test_comparison_under_a_value_in_where_is_two_valued(self):
         self.assertEqual(

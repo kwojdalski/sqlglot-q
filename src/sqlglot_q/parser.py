@@ -114,6 +114,7 @@ from sqlglot_q.temporal import CASTS as PART_CASTS
 from sqlglot_q.temporal import interval, span_nanoseconds
 
 SPREAD = "{(count x)#y}"
+SPREAD_ENLIST = "{(count x)#enlist y}"  # string mode: "ab" is one value, not two
 CASTS = {name: kind for kind, (name, _) in TYPES.items()}
 CASTS["symbol"] = exp.DataType.Type.VARCHAR
 
@@ -1275,7 +1276,7 @@ class Statement:
             if text == ROUND_TO:
                 return exp.Round(this=x, decimals=y)
             return exp.IntDiv(this=x, expression=y)
-        if text != SPREAD or not self.is_("["):
+        if text not in (SPREAD, SPREAD_ENLIST) or not self.is_("["):
             self.fail("a lambda has no SQL form")
         self.next()
         index = self.expr(set())
@@ -2509,11 +2510,16 @@ def first_last(item: exp.Expr) -> exp.Expr:
     return item.transform(swap)
 
 
+def unalias_key(key: exp.Expr) -> exp.Expr:
+    return key.this if isinstance(key, exp.Alias) else key
+
+
 def per_group(item: exp.Expr, keys: list[exp.Expr]) -> exp.Expr:
     """An item of select ... by with no aggregate is each group's values, a
     list: SQL's ARRAY_AGG. (A key, or a constant, is one value.)"""
     value = item.this if isinstance(item, exp.Alias) else item
-    names = {(k.this if isinstance(k, exp.Alias) else k).sql() for k in keys}
+    # The key columns by name (a key may hold reader nodes with no SQL yet).
+    names = {k.name for k in (unalias_key(k) for k in keys) if isinstance(k, exp.Column)}
     names |= {k.alias for k in keys if isinstance(k, exp.Alias)}
     columns = [c for c in value.find_all(exp.Column) if c.name not in names]
     if not columns or value.find(exp.AggFunc, exp.Window, exp.Select, exp.Subquery):

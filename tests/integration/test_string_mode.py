@@ -125,6 +125,12 @@ QUERIES = [
     "SELECT a, w FROM s WHERE w IS DISTINCT FROM 'abc'",
     "SELECT a, FIRST(w ORDER BY a) OVER () AS x FROM s",
     "SELECT a, w, LAG(w, 1, v) OVER (ORDER BY a) AS x FROM s",
+    # An aggregate of a constant string: spread with enlist, as "ab" is one
+    # value, not two chars, and read back.
+    "SELECT COUNT('ab') AS c, MAX('xy') AS m FROM s",
+    # A constant key, one value a row: a string under by is a list of chars.
+    "SELECT COUNT(*) AS c FROM s GROUP BY 'ab'",
+    "SELECT w, COUNT(*) AS c FROM s GROUP BY 'ab', w",
 ]
 
 

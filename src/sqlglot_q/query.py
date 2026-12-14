@@ -606,10 +606,20 @@ def grouped(
         cols = [column(n, e) for n, e in computed] + [column(n, e) for n, e in hidden]
     finally:
         gen._by = False
+    from sqlglot_q.generator import SPREAD, SPREAD_ENLIST, constant
+
+    def key(e: exp.Expr) -> str:
+        if isinstance(e, exp.Literal) or constant(e):
+            # GROUP BY 'b': one value a row, as the key columns are; a q
+            # atom (or a string, a list of chars) is not a column to group.
+            word = SPREAD if gen.symbols else SPREAD_ENLIST
+            return f"{word}[i;{gen.sql(e)}]"
+        return gen.sql(e)
+
     by = ", ".join(
-        gen.sql(e)
+        key(e)
         if n is None or (isinstance(e, exp.Column) and e.name == n)
-        else f"{gen.name(n)}:{gen.sql(e)}"
+        else f"{gen.name(n)}:{key(e)}"
         for n, e in zip(key_names, key_exprs, strict=True)
     )
     if cols:
@@ -617,15 +627,6 @@ def grouped(
     else:
         # Nothing computed per group: the distinct keys. select by g of a
         # table with no column but g raises 'rank.
-        from sqlglot_q.generator import constant
-
-        if all(isinstance(e, exp.Literal) or constant(e) for e in key_exprs):
-            # GROUP BY 'b' alone: a select of atoms is 'rank too, so each is
-            # spread over the rows first, as SELECT DISTINCT 'b' is.
-            by = ", ".join(
-                f"{gen.name(n) + ':' if n else ''}{{(count x)#y}}[i;{gen.sql(e)}]"
-                for n, e in zip(key_names, key_exprs, strict=True)
-            )
         inner = f"select distinct {by} from {src}{where}"
     if not reorder and condition is None:
         return inner, names
