@@ -110,6 +110,9 @@ QUERIES = [
     # NOT of a constant: one spelling both ways.
     "SELECT x FROM t WHERE NOT (COALESCE(TRUE, FALSE))",
     "SELECT d, (NOT (FALSE) AND TRUE) AS c FROM t",
+    # * over QUALIFY's and DISTINCT ON's subquery: not the window column.
+    "SELECT * FROM t QUALIFY o = MAX(o) OVER (PARTITION BY g)",
+    "SELECT DISTINCT ON (g) * FROM t ORDER BY g, o",
 ]
 
 ONE_WAY: set[str] = set()
@@ -162,6 +165,10 @@ READ_RUN = [
     "select c:o<n from t",
     # sum o is named o by q, and the sort is on it, not on t's o.
     "`o xdesc select sum o by g from t",
+    "select c:2024.01.01+o from t",
+    "distinct (select g from t),(select g from u)",
+    "select from t where o=(max;o) fby g",
+    "select g, o from t where n>(avg;n) fby g",
 ]
 
 

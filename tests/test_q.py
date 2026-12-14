@@ -457,6 +457,13 @@ class TestSixthSweep(Validator):
                 unsupported_level=sqlglot.ErrorLevel.RAISE,
             )
 
+    def test_star_qualify_drops_the_window_column(self):
+        self.validate(
+            "SELECT * FROM t QUALIFY o = MAX(o) OVER (PARTITION BY g)",
+            "delete q_w from (select from (update q_w:last asc o by g from t)"
+            " where (not null o)&o=q_w)",
+        )
+
     def test_having_aggregate_keeps_its_filter(self):
         self.validate(
             "SELECT g, COUNT(*) AS c FROM t GROUP BY g HAVING SUM(o) FILTER (WHERE n > 1) > 1",
@@ -626,6 +633,35 @@ class TestSixthSweepReading(unittest.TestCase):
             ),
             "SELECT g, SUM(o) AS c FROM t GROUP BY g"
             " UNION ALL SELECT NULL AS g, SUM(o) AS c FROM t",
+        )
+
+    def test_reader_refuses_what_sql_cannot_say(self):
+        for q in ("-2 sublist select from t", "first select from t"):
+            with self.assertRaises(sqlglot.errors.ParseError):
+                self.read(q)
+
+    def test_days_added_to_a_date_literal(self):
+        self.assertEqual(
+            self.read("select c:2024.01.01+o from t"),
+            "SELECT CAST('2024-01-01' AS DATE) + CAST(o AS INT) AS c FROM t",
+        )
+
+    def test_distinct_union_and_aj_sort(self):
+        self.assertEqual(
+            self.read("distinct (select g from t),(select g from u)"),
+            "SELECT g FROM t UNION SELECT g FROM u",
+        )
+        self.assertEqual(
+            self.read("aj[`g`o;select g, o from t;`g`o xasc (select g, o, v:o*10 from t)]"),
+            "SELECT * FROM (SELECT g, o FROM t) ASOF LEFT JOIN"
+            " (SELECT g, o, o * 10 AS v FROM t) USING (g, o)",
+        )
+
+    def test_fby_reads_as_the_writers_qualify(self):
+        self.assertEqual(
+            self.read("select from t where o=(max;o) fby g"),
+            "SELECT * EXCLUDE (q_w) FROM (SELECT *, MAX(o) OVER (PARTITION BY g) AS q_w FROM t)"
+            " WHERE o IS NOT DISTINCT FROM q_w",
         )
 
     def test_sort_on_returned_columns(self):

@@ -25,6 +25,30 @@ def expand_group_by_all(expression: exp.Expr) -> exp.Expr:
     return expression
 
 
+def hidden_star(expression: exp.Expr) -> exp.Expr:
+    """SELECT * over the subquery sqlglot's QUALIFY and DISTINCT ON rewrites
+    make: its * would return the window column they add (_w, _row_number),
+    which the query never had."""
+    if not isinstance(expression, exp.Select) or len(expression.expressions) != 1:
+        return expression
+    star = expression.expressions[0]
+    source = expression.args.get("from_") or expression.args.get("from")
+    if not isinstance(star, exp.Star) or star.args.get("except_") or source is None:
+        return expression
+    sub = source.this
+    if not isinstance(sub, exp.Subquery) or not isinstance(sub.this, exp.Select):
+        return expression
+    inner = sub.this.expressions
+    if not any(isinstance(i, exp.Star) for i in inner):
+        return expression
+    added = [i.alias for i in inner if isinstance(i, exp.Alias) and i.alias.startswith("_")]
+    if not added:
+        return expression
+    expression = expression.copy()
+    expression.expressions[0].set("except_", [exp.column(n) for n in added])
+    return expression
+
+
 def q_names(expression: exp.Expr) -> exp.Expr:
     """sqlglot's rewrites name what they add _w, _row_number, _t; a q name
     cannot start with an underscore, so those become q_w, q_row_number."""

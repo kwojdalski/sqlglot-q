@@ -462,6 +462,19 @@ class Statement:
         leftover = node.find(*HELPERS) if not isinstance(node, HELPERS) else node
         if leftover is not None:
             self.fail(f"{type(leftover).__name__.lower()} has no SQL form here")
+        if node.find(exp.Qualify):
+            # fby's QUALIFY, as the writer's QUALIFY reads back: the window a
+            # column of a subquery, filtered outside it (so the two settle).
+            from sqlglot import transforms
+
+            from sqlglot_q.rewrites import hidden_star, q_names
+
+            node = node.transform(transforms.eliminate_qualify).transform(hidden_star)
+            node = node.transform(q_names)
+            for sub in node.find_all(exp.Subquery):
+                if sub.alias == "q_t":
+                    sub.set("alias", None)  # the rewrite's name, which q has no use for
+            node = canonical(node)
         return node
 
     def create(self, name: str) -> exp.Expr:
@@ -671,6 +684,9 @@ class Statement:
             # q's sum over no values (or only nulls) is 0; SQL's SUM is NULL.
             total = self.aggregate_of("sum", arg)
             return exp.Coalesce(this=total, expressions=[exp.Literal.number(0)])
+        if word in ("first", "last") and is_query(bare(arg)):
+            # first of a table is its first row, a dictionary: no query.
+            self.fail(f"{word} of a table is one row as a dictionary: no SQL form")
         if word == "first" and isinstance(arg, exp.GroupConcat):
             return arg
         if word == "first" and lifted(arg):
@@ -788,6 +804,9 @@ class Statement:
             if isinstance(arg, (exp.Intersect, exp.Except)) and not arg.args.get("distinct"):
                 arg.set("distinct", True)  # distinct a inter b: INTERSECT
                 arg.meta.pop("q_bare", None)
+                return arg
+            if isinstance(arg, exp.Union):
+                arg.set("distinct", True)  # distinct a,b: UNION, as union reads
                 return arg
             if is_query(arg):
                 arg.set("distinct", exp.Distinct())
@@ -1538,6 +1557,14 @@ class Statement:
             # aj[k;t;k xasc q]: the sort is aj's precondition, not part of
             # the query.
             right = right.this
+        elif isinstance(bare(right), exp.Select) and bare(right).args.get("order"):
+            # k xasc (select ...): the same sort, on a query. Its order is
+            # the keys' own, so taken off whole (a LIMIT under it keeps it).
+            query = bare(right)
+            keys_order = [exp.column(k) for k in keys.value]
+            terms = [o.this for o in query.args["order"].expressions]
+            if not query.args.get("limit") and terms == keys_order:
+                query.set("order", None)
         return Joined(this=left, expression=right, keys=keys.value, side="LEFT", method="ASOF")
 
     def dyad(self, op: str, left: exp.Expr, right: exp.Expr) -> exp.Expr:
@@ -2696,7 +2723,14 @@ def limited(parser: Statement, count: exp.Expr, target: exp.Expr) -> exp.Expr:
         parser.fail("sublist is read on a query")
     if isinstance(count, Rows) and len(count.args["items"]) == 2:
         offset, n = count.args["items"]
+        if any(isinstance(bare(x), exp.Neg) for x in (offset, n)):
+            parser.fail("sublist with a negative count has no SQL form")
         return with_modifier(target, limit=n, offset=offset)
+    if isinstance(bare(count), exp.Neg) or (
+        isinstance(bare(count), exp.Literal) and bare(count).this.startswith("-")
+    ):
+        # -2 sublist t: t's last two rows, and LIMIT counts from the top.
+        parser.fail("sublist with a negative count takes the last rows: no SQL form")
     return with_modifier(target, limit=count)
 
 
@@ -2931,6 +2965,19 @@ def tidy(node: exp.Expr) -> exp.Expr:
             return exp.Boolean(this=not inner.this)
         if isinstance(inner, exp.Not) and condition_like(bare(inner.this)):
             return bare(inner.this)
+    if isinstance(node, exp.Add):
+        # Not under -: 2024.03.01-d may be the days between two dates.
+        sides = [bare(node.this), bare(node.expression)]
+        dated = [
+            isinstance(x, exp.Cast) and x.to.is_type("date") and x.this.is_string for x in sides
+        ]
+        other = sides[1] if dated[0] else sides[0] if dated[1] else None
+        if other is not None and not isinstance(
+            other, (exp.Literal, exp.Neg, exp.Cast, exp.Interval)
+        ):
+            # 2024.01.01+o: days added to a date. DuckDB adds an INTEGER to a
+            # DATE, not a BIGINT column.
+            other.replace(exp.Cast(this=other.copy(), to=exp.DataType.build("INT")))
     if isinstance(node, exp.First) and isinstance(bare(node.this), NoneOf):
         return exp.Null()  # first 0#o: a null of o's type
     if isinstance(node, exp.Case) and isinstance(node.args.get("default"), exp.Null):
