@@ -32,7 +32,7 @@ def canonical(node: exp.Expr) -> exp.Expr:
     without adding parentheses for precedence, so a*(b+c) read from q's
     a*b+c would otherwise print as a * b + c."""
     node = strip_parens(node)
-    node = node.transform(unnegate)
+    node = node.transform(unnegate).transform(one_case)
 
     def wrap(n: exp.Expr) -> exp.Expr:
         if isinstance(n, (*COMPOUND, exp.Neg)):
@@ -60,6 +60,23 @@ def unnegate(node: exp.Expr) -> exp.Expr:
         node.set("negate", None)
         return exp.Not(this=node)
     return node
+
+
+def one_case(node: exp.Expr) -> exp.Expr:
+    """CASE WHEN a THEN x ELSE CASE WHEN b THEN y ELSE z END END is one CASE,
+    WHEN a ... WHEN b ... ELSE z: q's ?[a;x;?[b;y;z]] either way."""
+    if not isinstance(node, exp.Case) or node.this is not None:
+        return node
+    inner = node.args.get("default")
+    while isinstance(inner, exp.Paren):
+        inner = inner.this
+    if not (isinstance(inner, exp.Case) and inner.this is None):
+        return node
+    node = node.copy()
+    inner = inner.copy()
+    node.set("ifs", [*node.args["ifs"], *inner.args["ifs"]])
+    node.set("default", inner.args.get("default"))
+    return one_case(node)
 
 
 def strip_parens(node: exp.Expr) -> exp.Expr:

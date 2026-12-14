@@ -1027,8 +1027,14 @@ class Statement:
             self.expect("]")
             if not isinstance(cond, exp.EQ):
                 self.fail("NULLIF is read with an equality")
-            other = cond.expression if cond.this == value else cond.this
-            return exp.Nullif(this=literal(value), expression=literal(other))
+            # Compared bare: (neg o)~'o has the value in parentheses.
+            if bare(cond.this) == bare(value):
+                other = cond.expression
+            elif bare(cond.expression) == bare(value):
+                other = cond.this
+            else:
+                self.fail("NULLIF is read with an equality of its value")
+            return exp.Nullif(this=literal(value), expression=literal(bare(other)))
         if text in (TEXT_GREATEST, TEXT_LEAST) and self.is_("["):
             self.expect("[")
             first = self.expr(set())
@@ -2987,19 +2993,6 @@ def tidy(node: exp.Expr) -> exp.Expr:
             return exp.Boolean(this=not inner.this)
         if isinstance(inner, exp.Not) and condition_like(bare(inner.this)):
             return bare(inner.this)
-    if isinstance(node, exp.Add):
-        # Not under -: 2024.03.01-d may be the days between two dates.
-        sides = [bare(node.this), bare(node.expression)]
-        dated = [
-            isinstance(x, exp.Cast) and x.to.is_type("date") and x.this.is_string for x in sides
-        ]
-        other = sides[1] if dated[0] else sides[0] if dated[1] else None
-        if other is not None and not isinstance(
-            other, (exp.Literal, exp.Neg, exp.Cast, exp.Interval)
-        ):
-            # 2024.01.01+o: days added to a date. DuckDB adds an INTEGER to a
-            # DATE, not a BIGINT column.
-            other.replace(exp.Cast(this=other.copy(), to=exp.DataType.build("INT")))
     if isinstance(node, exp.First) and isinstance(bare(node.this), NoneOf):
         return exp.Null()  # first 0#o: a null of o's type
     if isinstance(node, exp.Case) and isinstance(node.args.get("default"), exp.Null):

@@ -138,6 +138,11 @@ QUERIES = [
     "SELECT a FROM s WHERE w IS NOT DISTINCT FROM 'abc'",
     # A constant text value under the spread reads back as itself, not FIRST.
     "SELECT a, NULLIF('x_y', 'it''s') AS x FROM s",
+    # NULLIF of a computed value reads back with its own second argument.
+    "SELECT a, NULLIF(-a, a - 2) AS x, NULLIF(w, v) AS y FROM s",
+    # not w~'v is IS DISTINCT FROM; GREATEST of a GREATEST with a number is |.
+    "SELECT a, w IS DISTINCT FROM v AS x, GREATEST(GREATEST(a, 1), a) AS y FROM s",
+    "SELECT a, NOT CAST(NULL AS BOOLEAN) AS x FROM s",
 ]
 
 

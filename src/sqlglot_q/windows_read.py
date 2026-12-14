@@ -312,9 +312,9 @@ def function(parser, value, order, non_null, QCall):
             count = int(n.name) if isinstance(n, exp.Literal) else None
             if isinstance(n, exp.Neg) and isinstance(n.this, exp.Literal):
                 count = -int(n.this.name)
-            if count is None or count == 0:
+            if count is None:
                 parser.fail("xprev is read with a literal count")
-            kind = exp.Lag if count > 0 else exp.Lead
+            kind = exp.Lag if count >= 0 else exp.Lead  # 0 xprev x is x: LAG(x, 0)
             return kind(this=value.this, offset=exp.Literal.number(abs(count))), None, True
         if fn in MOVING or fn == "mcount":
             n = value.args["n"]

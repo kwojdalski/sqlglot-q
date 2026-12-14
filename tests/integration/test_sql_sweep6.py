@@ -121,6 +121,13 @@ QUERIES = [
     "SELECT * FROM t AS a(p, q)",
     "SELECT a.p, o FROM t AS a(p) WHERE p > 'a'",
     "SELECT o FROM t LIMIT NULL",
+    # NOT of a comparison as a value is the select list's convention; NOT NOT
+    # and NOT ... NOT LIKE fold; LAG by 0 is the value.
+    "SELECT o, n, NOT (o < n) AS c FROM t WHERE NOT n IS NULL",
+    "SELECT NOT g NOT LIKE 'a%' AS c FROM t",
+    "SELECT o FROM t WHERE NOT NOT (n > 2)",
+    "SELECT COALESCE((NULL), d) AS c FROM t",
+    "SELECT o, LAG(o, 0) OVER (ORDER BY o, s) AS z FROM t",
 ]
 
 ONE_WAY: set[str] = set()
@@ -173,7 +180,6 @@ READ_RUN = [
     "select c:o<n from t",
     # sum o is named o by q, and the sort is on it, not on t's o.
     "`o xdesc select sum o by g from t",
-    "select c:2024.01.01+o from t",
     "distinct (select g from t),(select g from u)",
     "select from t where o=(max;o) fby g",
     "select g, o from t where n>(avg;n) fby g",
@@ -184,6 +190,11 @@ READ_RUN = [
     "select from t where not n within (o;5)",
     "select o, c:n within (o;5) from t",
     'select from t where s like "a[_]*"',
+    # q's boolean cast to a number is never null; NOT over OR splits; one CASE.
+    "select o, n, c:`long$o>n from t",
+    "select from t where not (n>2)|o>2",
+    "select c:?[n>2;1;?[o>1;2;3]] from t",
+    "select from t where not 2<>o",
 ]
 
 

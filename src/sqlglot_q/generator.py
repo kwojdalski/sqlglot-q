@@ -642,6 +642,12 @@ class QGenerator(Generator):
         def unknowns(node: exp.Expr) -> exp.Expr:
             if isinstance(node, exp.Coalesce) and isinstance(unparen(node.this), exp.Boolean):
                 return unparen(node.this).copy()  # COALESCE(TRUE, ...) is TRUE
+            inner = unknowns(unparen(node.this)) if isinstance(node, exp.Not) else None
+            if inner is not None and (
+                null_condition(inner) or isinstance(inner, exp.Null) or null_cast(inner)
+            ):
+                # NOT of an unknown is unknown: the typed null, not q's not 0b.
+                return exp.Cast(this=exp.Null(), to=exp.DataType.build("BOOLEAN"))
             if isinstance(node, (exp.Like, exp.ILike, exp.StartsWith, exp.EndsWith)) and (
                 null_condition(node.this) or isinstance(node.this, exp.Null)
             ):
@@ -650,7 +656,7 @@ class QGenerator(Generator):
             if isinstance(node, exp.Coalesce):
                 # COALESCE(NULL, x) is x: a NULL argument never decides it.
                 args = [node.this, *node.expressions]
-                kept = [a for a in args if not (isinstance(a, exp.Null) or null_cast(a))]
+                kept = [a for a in args if not (isinstance(unparen(a), exp.Null) or null_cast(a))]
                 if not kept:
                     # Every argument null: the result is the typed one, if any.
                     typed = [a for a in args if null_cast(a)]
@@ -1192,6 +1198,10 @@ class QGenerator(Generator):
 
     def between_sql(self, node: exp.Between) -> str:
         bounds = [node.args["low"], node.args["high"]]
+        if any(isinstance(unparen(x), exp.Null) for x in (node.this, *bounds)):
+            # x BETWEEN 1 AND NULL is never true in SQL; q's within (1;0N) is
+            # true on a null x, as 0N<=0N.
+            return self.refuse("a comparison with NULL is never true in SQL: write IS NULL")
         if not self.symbols:
             # within of strings compares character by character.
             low, high = (f"{TEXT_CMP} {self.operand(b)}" for b in bounds)
@@ -1369,7 +1379,15 @@ class QGenerator(Generator):
 
     def text_extreme(self, node: exp.Expr) -> str | None:
         items = [node.this, *node.expressions]
-        if self.symbols or any(atomic_value(i) for i in items):
+
+        def flat(item):
+            # GREATEST(GREATEST(o, 1), o) is one fold, as the reader reads it:
+            # a number anywhere in it says it is not text.
+            if isinstance(item, type(node)):
+                return [x for i in (item.this, *item.expressions) for x in flat(i)]
+            return [item]
+
+        if self.symbols or any(atomic_value(i) for x in items for i in flat(x)):
             return None
         word = TEXT_GREATEST if isinstance(node, exp.Greatest) else TEXT_LEAST
         text = self.sql(items[0])
@@ -2477,9 +2495,15 @@ def null_cast(node: exp.Expr) -> bool:
 
 
 def fold_not(node: exp.Expr) -> exp.Expr:
-    """NOT TRUE is FALSE: one spelling, as the reader reads it."""
+    """NOT TRUE is FALSE, NOT NOT p is p: one spelling, as the reader reads it."""
     if isinstance(node, exp.Not) and isinstance(unparen(node.this), exp.Boolean):
         return exp.Boolean(this=not unparen(node.this).this)
+    if isinstance(node, exp.Not) and isinstance(unparen(node.this), exp.Not):
+        return fold_not(unparen(unparen(node.this).this).copy())
+    if isinstance(node, exp.Not) and unparen(node.this).args.get("negate"):
+        inner = unparen(node.this).copy()  # NOT g NOT LIKE 'a%': g LIKE 'a%'
+        inner.set("negate", None)
+        return inner
     return node
 
 

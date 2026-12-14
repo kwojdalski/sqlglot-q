@@ -268,6 +268,8 @@ becomes `0!select ... by`); the second must not.
 - `ts - d` (a timestamp less a date) raises `'type`; the writer does not
   know the types.
 - A `STRING_SPLIT` of NULL is an empty list in q, which has no NULL list.
+- `ARRAY_AGG` over no rows (an empty table, or a `FILTER` no row passes)
+  is an empty list in q, NULL in SQL.
 - Unquoted SQL names are case-insensitive, and q's are not: `SELECT N FROM T`
   reads q's `N` of `T`, as q tables are often named in mixed case.
 - `CURRENT_DATE` and `CURRENT_TIMESTAMP` are the q process's local clock

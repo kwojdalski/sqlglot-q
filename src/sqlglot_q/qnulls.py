@@ -83,29 +83,12 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
     if isinstance(node, exp.EQ) and node.meta.get("match") and not node.meta.get("guarded"):
         # w~'v of strings: the empty string, q's null one, matches itself.
         return exp.NullSafeEQ(this=node.this, expression=node.expression)
-    if isinstance(node, exp.Between) and node.meta.get("q_within") and not node.meta.get("guarded"):
-        # x within (lo;hi) with a bound that can be null: lo<=x and x<=hi, each
-        # with q's null below every value, as a value too.
-        sides = []
-        for test in (
-            exp.LTE(this=node.args["low"], expression=node.this),
-            exp.LTE(this=node.this.copy(), expression=node.args["high"]),
-        ):
-            test = null_comparison(test)  # a bound of 0N: TRUE, or x IS NULL
-            if isinstance(test, exp.Boolean):
-                if not test.this:
-                    return exp.false()
-                continue
-            if not isinstance(test, exp.LTE):
-                sides.append(test)
-                continue
-            operands(test)
-            sides.append(
-                both_nullable(test, filter) if null_result(test) is None else faithful(test, filter)
-            )
-        if not sides:
-            return exp.true()
-        return exp.and_(*(exp.Paren(this=s) for s in sides))
+    if within_nullable(node, filter):
+        # x within (lo;hi) with a low bound that can be null: lo<=x and x<=hi,
+        # each with q's null below every value. (A null high bound is false
+        # in q as in SQL, and a value's comparison of two columns is the
+        # select list's convention, so those stay BETWEEN.)
+        return expand_within(node, filter)
     if node.meta.get("guarded"):
         # The generator's guard: SQL's own comparison where SQL keeps rows on
         # it; as a value (and under NOT), false on a null, not unknown.
@@ -118,12 +101,31 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
         inner = node.this
         while isinstance(inner, exp.Paren):
             inner = inner.this
-        if isinstance(inner, ORDERED) and null_result(inner) is None:
+        # Where q keeps rows on it: as a value, two nullable sides are the
+        # select list's convention, the comparison as it is.
+        if filter and within_nullable(inner, False, negated=True):
+            # not x within (o;5): false where q's within is true, nulls too.
+            inner = expand_within(inner, filter=False)
+        elif (
+            filter
+            and isinstance(inner, ORDERED)
+            and not inner.meta.get("guarded")
+            and null_result(inner) is None
+        ):
             # not o>n keeps the rows q's o>n is false on, nulls and all.
             operands(inner)
             inner = both_nullable(inner, filter=False)
         else:
             inner = faithful(node.this, filter=False)
+        if isinstance(inner, exp.NullSafeEQ):
+            # not w~'v: IS DISTINCT FROM, as the writer has it.
+            return exp.NullSafeNEQ(this=inner.this, expression=inner.expression)
+        if isinstance(inner, exp.NullSafeNEQ):
+            # not 3.5<>o: 3.5 = o, read as q's = is, a literal side never null.
+            same = exp.EQ(this=inner.this, expression=inner.expression)
+            if null_result(same) is not None:
+                return faithful(same, filter)
+            return exp.NullSafeEQ(this=inner.this, expression=inner.expression)
         if inner.meta.get("both_nullable"):
             # NOT (a or b) as the writer's where list has it: not a, not b.
             return exp.and_(
@@ -133,9 +135,11 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
     if isinstance(node, (*ORDERED, exp.EQ)):
         result = null_result(node)
         if result is None:
-            if isinstance(node, exp.EQ) or not filter:
+            if isinstance(node, exp.EQ) or not (filter or node.meta.get("q_operand")):
                 # = of two nullable sides is read as IS NOT DISTINCT FROM; as
                 # a value, q's boolean is the select list's own convention.
+                # (Cast or computed on, `long$x>n, it is a number q never
+                # makes null: its whole null form.)
                 return node
             return both_nullable(node, filter)
         if not result:
@@ -197,6 +201,41 @@ def null_comparison(node: exp.Expr) -> exp.Expr:
     return test if result == "null" else exp.Not(this=test)
 
 
+def within_nullable(node: exp.Expr, filter: bool, negated: bool = False) -> bool:
+    """q's within whose low bound, or any bound, makes SQL's BETWEEN differ."""
+    if not (
+        isinstance(node, exp.Between) and node.meta.get("q_within") and not node.meta.get("guarded")
+    ):
+        return False
+    low, high = node.args["low"], node.args["high"]
+    if isinstance(low, exp.Null) or isinstance(high, exp.Null):
+        return True
+    return (filter or negated) and bool(low.find(exp.Column, exp.Subquery, exp.Select))
+
+
+def expand_within(node: exp.Expr, filter: bool) -> exp.Expr:
+    sides = []
+    for test in (
+        exp.LTE(this=node.args["low"], expression=node.this),
+        exp.LTE(this=node.this.copy(), expression=node.args["high"]),
+    ):
+        test = null_comparison(test)  # a bound of 0N: TRUE, or x IS NULL
+        if isinstance(test, exp.Boolean):
+            if not test.this:
+                return exp.false()
+            continue
+        if not isinstance(test, exp.LTE):
+            sides.append(test)
+            continue
+        operands(test)
+        sides.append(
+            both_nullable(test, filter) if null_result(test) is None else faithful(test, filter)
+        )
+    if not sides:
+        return exp.true()
+    return exp.and_(*sides)
+
+
 def operands(node: exp.Expr) -> None:
     """Read a comparison's sides as values, through a guard's NOT."""
     while isinstance(node, (exp.Not, exp.Paren)):
@@ -205,6 +244,48 @@ def operands(node: exp.Expr) -> None:
         node = node.this.this if isinstance(node.this, exp.Paren) else node.this
     if isinstance(node, (*ORDERED, exp.EQ, exp.NEQ, *CONTAINS)):
         walk(node)
+
+
+def where_list(cond: exp.Expr) -> exp.Expr:
+    """A WHERE's conjuncts with NOT (a OR b) as NOT a AND NOT b, the same in
+    SQL's logic: the writer's where list, not (a), not (b)."""
+    parts = list(bare_of(cond).flatten()) if isinstance(bare_of(cond), exp.And) else [cond]
+    out, changed = [], False
+    for part in parts:
+        inner = bare_of(part.this) if isinstance(bare_of(part), exp.Not) else None
+        if isinstance(inner, exp.Or):
+            out += [negate(bare_of(x), True) for x in (inner.this, inner.expression)]
+            changed = True
+        else:
+            out.append(part)
+    # Rebuilt flat, as the writer's list of conditions reads back.
+    return exp.and_(*out) if changed or len(out) > 1 else cond
+
+
+def negate(node: exp.Expr, filter: bool) -> exp.Expr:
+    """NOT of a part already read: NOT NOT p is p, NOT IS DISTINCT FROM is
+    IS NOT DISTINCT FROM (= against a literal), as the writer spells them."""
+    if isinstance(node, exp.Not):
+        return bare_of(node.this)
+    if isinstance(node, exp.NullSafeEQ):
+        return exp.NullSafeNEQ(this=node.this, expression=node.expression)
+    if isinstance(node, exp.NullSafeNEQ):
+        same = exp.EQ(this=node.this, expression=node.expression)
+        if null_result(same) is not None:
+            return faithful(same, filter)
+        return exp.NullSafeEQ(this=node.this, expression=node.expression)
+    return exp.Not(this=exp.Paren(this=node))
+
+
+# Parents whose operand is a number, not a condition: a comparison there is
+# q's 0b/1b, never unknown.
+OPERAND_OF = (exp.Cast, exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod, exp.Neg, exp.Abs)
+
+
+def bare_of(node: exp.Expr) -> exp.Expr:
+    while isinstance(node, exp.Paren):
+        node = node.this
+    return node
 
 
 def walk(node: exp.Expr) -> exp.Expr:
@@ -226,11 +307,13 @@ def walk(node: exp.Expr) -> exp.Expr:
                 node.set(key, faithful(value, filter=True))
                 continue
             if isinstance(value, (exp.Where, exp.Having)):
-                value.set("this", faithful(value.this, filter=True))
+                value.set("this", where_list(faithful(value.this, filter=True)))
                 continue
             if isinstance(node, exp.Join) and key == "on":
                 node.set(key, faithful(value, filter=True))
                 continue
+            if isinstance(node, OPERAND_OF) and isinstance(bare_of(value), ORDERED):
+                bare_of(value).meta["q_operand"] = True
             node.set(key, faithful(value))
         elif isinstance(value, list):
             node.set(key, [faithful(v) if isinstance(v, exp.Expr) else v for v in value])

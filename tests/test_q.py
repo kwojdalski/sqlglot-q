@@ -598,6 +598,29 @@ class TestSixthSweep(Validator):
         self.validate("SELECT o FROM t LIMIT NULL", "select o from t")
         self.validate("SELECT * FROM t AS a(p, q)", "select from (`p`q xcol t)")
 
+    def test_not_of_unknowns_and_negations_fold(self):
+        self.validate(
+            "SELECT NOT CAST(NULL AS BOOLEAN) AS c FROM t", "select c:{(count x)#y}[i;0b] from t"
+        )
+        self.validate("SELECT NOT g NOT LIKE 'a%' AS c FROM t", 'select c:g like "a*" from t')
+        self.validate("SELECT COALESCE((NULL), d) AS c FROM t", "select c:d from t")
+        self.refuses("SELECT o FROM t WHERE n BETWEEN 0 AND NULL", "NULL")
+
+    def test_string_mode_settles(self):
+        string = "q, string_literals=string"
+        for sql in (
+            "SELECT NULLIF(-o, o) AS c FROM t",
+            "SELECT o IS DISTINCT FROM n AS c FROM t",
+            "SELECT GREATEST(GREATEST(o, 1), o) AS c FROM t",
+        ):
+            q1 = sqlglot.transpile(sql, write=string)[0]
+            back = sqlglot.parse_one(q1, read="q").sql("duckdb")
+            self.assertEqual(sqlglot.transpile(back, read="duckdb", write=string)[0], q1, back)
+        back = sqlglot.parse_one(
+            sqlglot.transpile("SELECT NULLIF(-o, o) AS c FROM t", write=string)[0], read="q"
+        )
+        self.assertEqual(back.sql("duckdb"), "SELECT NULLIF(-o, o) AS c FROM t")
+
     def test_star_rename_and_duplicate_names_refused(self):
         self.refuses("SELECT * RENAME (n AS m) FROM t", "RENAME")
         self.refuses("SELECT * EXCLUDE (o) REPLACE (1 AS n) FROM t", "EXCLUDE")
@@ -676,9 +699,11 @@ class TestSixthSweepReading(unittest.TestCase):
                 self.read(q)
 
     def test_days_added_to_a_date_literal(self):
+        # Not cast: o may be a time (a timestamp in q), and the writer would
+        # write the cast back as `int$, which does not settle.
         self.assertEqual(
             self.read("select c:2024.01.01+o from t"),
-            "SELECT CAST('2024-01-01' AS DATE) + CAST(o AS INT) AS c FROM t",
+            "SELECT CAST('2024-01-01' AS DATE) + o AS c FROM t",
         )
 
     def test_distinct_union_and_aj_sort(self):
@@ -727,7 +752,7 @@ class TestSixthSweepReading(unittest.TestCase):
     def test_string_match_unguarded_is_null_safe(self):
         self.assertEqual(
             self.read("select g from t where not (g~'s)"),
-            "SELECT g FROM t WHERE NOT g IS NOT DISTINCT FROM s",
+            "SELECT g FROM t WHERE g IS DISTINCT FROM s",
         )
         self.assertEqual(
             self.read('select from t where (enlist "a")~"abc"'), "SELECT * FROM t WHERE 'a' = 'abc'"
@@ -794,4 +819,27 @@ class TestSixthSweepReading(unittest.TestCase):
         self.assertEqual(
             self.read("select from t where n within 1 5"),
             "SELECT * FROM t WHERE n BETWEEN 1 AND 5",
+        )
+
+    def test_q_boolean_as_a_number_is_never_null(self):
+        self.assertEqual(
+            self.read("select c:`long$x>n from t"),
+            "SELECT CAST(COALESCE(x > n, FALSE) OR ((n IS NULL) AND (NOT x IS NULL)) AS BIGINT)"
+            " AS c FROM t",
+        )
+        self.assertEqual(self.read("select c:not o<n from t"), "SELECT NOT o < n AS c FROM t")
+
+    def test_where_not_or_is_a_list_and_one_case(self):
+        self.assertEqual(
+            self.read("select from t where not (n>2)|o>2"),
+            "SELECT * FROM t WHERE (NOT COALESCE(n > 2, FALSE)) AND (NOT COALESCE(o > 2, FALSE))",
+        )
+        self.assertEqual(self.read("select from t where not 2<>o"), "SELECT * FROM t WHERE 2 = o")
+        self.assertEqual(
+            self.read("select c:?[n>2;1;?[o>1;2;3]] from t"),
+            "SELECT CASE WHEN n > 2 THEN 1 WHEN o > 1 THEN 2 ELSE 3 END AS c FROM t",
+        )
+        self.assertEqual(
+            self.read("select z from (update z:0 xprev o from (`o xasc t))"),
+            "SELECT LAG(o, 0) OVER (ORDER BY o ASC NULLS FIRST) AS z FROM t",
         )
