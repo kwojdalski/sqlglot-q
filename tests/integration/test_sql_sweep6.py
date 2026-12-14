@@ -100,6 +100,10 @@ QUERIES = [
     # Every argument null, and a cast of a condition unknown on every row.
     "SELECT COALESCE(CAST(NULL AS INT), NULL) AS z FROM t",
     "SELECT CAST(NULL LIKE 'a' AS INT) AS z FROM t",
+    # COALESCE of a condition SQL can find unknown: q's comparison is never
+    # null, so ^ would never fill it.
+    "SELECT o, n, COALESCE(n > 2, o > 2) AS z FROM t",
+    "SELECT o FROM t WHERE COALESCE(n > 2, x > 2, o > 1)",
 ]
 
 ONE_WAY: set[str] = set()
@@ -145,6 +149,11 @@ READ_RUN = [
     "select a:last ?[1>=n;1;0n] from t",
     "select from t where not not 7<>o",
     "select from t where (s in `a`b)|not x<0n",
+    # Two nullable columns: o>0N is true in q, so the null-n row is kept.
+    "select o, n from t where o>n",
+    "select o, n from t where not o>n",
+    "select o, n from t where o<=n",
+    "select c:o<n from t",
 ]
 
 

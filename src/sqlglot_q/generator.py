@@ -1591,6 +1591,21 @@ class QGenerator(Generator):
             if items[1].this:
                 return f"not {fails(self, items[0])}"  # q reads not of all of it
             return holds(self, items[0])
+        from sqlglot_q.truth import three_valued
+
+        if three_valued(items[0]):
+            # COALESCE(n > 2, o > 2): q's n>2 is never null, so ^ would never
+            # take o>2. Where n > 2 is unknown, the rest; elsewhere it.
+            rest = (
+                items[1]
+                if len(items) == 2
+                else exp.Coalesce(this=items[1].copy(), expressions=[i.copy() for i in items[2:]])
+            )
+            case = exp.Case(
+                ifs=[exp.If(this=exp.Is(this=items[0].copy(), expression=exp.Null()), true=rest)],
+                default=items[0].copy(),
+            )
+            return self.case_sql(case)
         if (
             not self.symbols
             and len(items) == 2

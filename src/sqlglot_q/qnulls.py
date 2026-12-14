@@ -48,6 +48,28 @@ def null_result(node: exp.Expr) -> bool | None:
     return small_left if a else not small_left
 
 
+def both_nullable(node: exp.Expr, filter: bool) -> exp.Expr:
+    """a < b with either side null, as q has it (a null is below every value,
+    and equal to a null): a < b, or where a side is null what q says there.
+    As a value a < b is COALESCEd, so the whole is never unknown."""
+    a, b = node.this, node.expression
+
+    def null(x, yes=True):
+        test = exp.Is(this=x.copy(), expression=exp.Null())
+        return test if yes else exp.Not(this=test)
+
+    where_null = {
+        exp.LT: exp.and_(null(a), null(b, False)),
+        exp.GT: exp.and_(null(b), null(a, False)),
+        exp.LTE: null(a),
+        exp.GTE: null(b),
+    }[type(node)]
+    known = node if filter else exp.Coalesce(this=node, expressions=[exp.false()])
+    either = exp.or_(exp.Paren(this=known), exp.Paren(this=where_null))
+    either.meta["both_nullable"] = True
+    return either
+
+
 def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
     """The tree with q's comparisons read as never-unknown SQL."""
     while isinstance(node, exp.Paren):
@@ -70,11 +92,19 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
             this=faithful(node.this, filter), expression=faithful(node.expression, filter)
         )
     if isinstance(node, exp.Not):
-        return exp.Not(this=exp.Paren(this=faithful(node.this, filter=False)))
+        inner = faithful(node.this, filter=False)
+        if inner.meta.get("both_nullable"):
+            # NOT (a or b) as the writer's where list has it: not a, not b.
+            return exp.and_(
+                *(exp.Not(this=exp.Paren(this=x.unnest())) for x in (inner.this, inner.expression))
+            )
+        return exp.Not(this=exp.Paren(this=inner))
     if isinstance(node, (*ORDERED, exp.EQ)):
         result = null_result(node)
         if result is None:
-            return node  # two nullable sides: rare; left as SQL reads them
+            if isinstance(node, exp.EQ):
+                return node  # = of two nullable sides is read as IS NOT DISTINCT FROM
+            return both_nullable(node, filter)
         if not result:
             return node if filter else exp.Coalesce(this=node, expressions=[exp.false()])
         if filter:

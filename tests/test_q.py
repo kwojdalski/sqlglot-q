@@ -449,6 +449,11 @@ class TestSixthSweep(Validator):
             'select z:{(count x)#y}[i;not "abc"~"abc"] from t',
         )
 
+    def test_coalesce_of_an_unknown_condition(self):
+        self.validate(
+            "SELECT COALESCE(n > 2, o > 2) AS z FROM t", "select z:?[null n;o>2;n>2] from t"
+        )
+
     def test_constant_group_key_is_spread(self):
         self.validate(
             "SELECT COUNT(*) AS c FROM t GROUP BY 'Ab', g",
@@ -580,6 +585,15 @@ class TestSixthSweepReading(unittest.TestCase):
             self.read("select from t where `abc^`abc=`abc")
         with self.assertRaises(sqlglot.errors.ParseError):
             self.read("select c:1+n>2 from t")
+
+    def test_two_nullable_sides_compare_as_q_does(self):
+        self.assertEqual(
+            self.read("select from t where o>n"),
+            "SELECT * FROM t WHERE (o > n) OR ((n IS NULL) AND (NOT o IS NULL))",
+        )
+        self.assertEqual(
+            self.read("select from t where o<=n"), "SELECT * FROM t WHERE (o <= n) OR (o IS NULL)"
+        )
 
     def test_spellings_the_writer_does_not_keep(self):
         self.assertEqual(
