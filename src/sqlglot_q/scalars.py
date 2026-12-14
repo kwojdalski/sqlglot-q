@@ -100,26 +100,27 @@ class Call:
 CALLS = [
     # TRUNC(x): toward zero.
     Call(exp.Trunc, "{(signum x)*a-(a:abs x) mod 1}"),
+    # LPAD, RPAD: a length below 1 is '' (q's # takes from the end).
     Call(
         exp.Pad,
-        "{?[null x;`;`${$[y<=count x;y#x;((y-count x)#z),x]}[;y;(),z] each string x]}",
-        "{{$[0=count x;x;y<=count x;y#x;((y-count x)#z),x]}[;y;(),z] each x}",
+        '{?[null x;`;`${$[y<1;"";y<=count x;y#x;((y-count x)#z),x]}[;y;(),z] each string x]}',
+        '{{$[0=count x;x;y<1;"";y<=count x;y#x;((y-count x)#z),x]}[;y;(),z] each x}',
         keys=("this", "expression", "fill_pattern"),
         chars=("fill_pattern",),
         fixed={"is_left": True},
     ),
     Call(
         exp.Pad,
-        "{?[null x;`;`${$[y<=count x;y#x;x,(y-count x)#z]}[;y;(),z] each string x]}",
-        "{{$[0=count x;x;y<=count x;y#x;x,(y-count x)#z]}[;y;(),z] each x}",
+        '{?[null x;`;`${$[y<1;"";y<=count x;y#x;x,(y-count x)#z]}[;y;(),z] each string x]}',
+        '{{$[0=count x;x;y<1;"";y<=count x;y#x;x,(y-count x)#z]}[;y;(),z] each x}',
         keys=("this", "expression", "fill_pattern"),
         chars=("fill_pattern",),
         fixed={"is_left": False},
     ),
     Call(
         exp.Repeat,
-        "{`${raze y#enlist x}[;y] each string x}",
-        "{{raze y#enlist x}[;y] each x}",
+        '{`${"",raze (0|y)#enlist x}[;y] each string x}',
+        '{{"",raze (0|y)#enlist x}[;y] each x}',
         keys=("this", "times"),
     ),
     Call(
@@ -236,8 +237,13 @@ CALLS = [
         "{n:$[16h=abs type x;`long$x;(`long$`timestamp$x)-`long$1970.01.01D0];"
         "(n div 1000000000)+(n mod 1000000000)%1e9}",
     ),
-    # Math. ATAN2(y, x) by the half-angle form; 0 at the origin, as SQL.
-    Call(exp.Atan2, "{?[(x=0)&y=0;0f;2*atan x%(sqrt (x*x)+y*y)+y]}", keys=("this", "expression")),
+    # Math. ATAN2(y, x) by the half-angle form; 0 at the origin and pi on the
+    # negative x axis, where the form divides 0 by 0.
+    Call(
+        exp.Atan2,
+        "{?[(x=0)&y=0;0f;?[(x=0)&y<0;3.141592653589793;2*atan x%(sqrt (x*x)+y*y)+y]]}",
+        keys=("this", "expression"),
+    ),
     Call(exp.Degrees, "{x*180%3.141592653589793}"),
     Call(exp.Radians, "{x*3.141592653589793%180}"),
     Call(exp.Cbrt, "{(signum x)*xexp[abs x;1%3]}"),

@@ -128,6 +128,10 @@ QUERIES = [
     "SELECT o FROM t WHERE NOT NOT (n > 2)",
     "SELECT COALESCE((NULL), d) AS c FROM t",
     "SELECT o, LAG(o, 0) OVER (ORDER BY o, s) AS z FROM t",
+    # A length or count below 1 is none, not counted from the end.
+    "SELECT LPAD(s, CAST(n AS INT), '*') AS a, RPAD(s, -1, '*') AS b, REPEAT(s, n) AS c FROM t",
+    "SELECT SUBSTRING(s, 0, 2) AS a, SUBSTRING(s, 0) AS b, SUBSTRING(s, n, 2) AS c FROM t",
+    "SELECT ATAN2(0, -1) AS a, ATAN2(n, o) AS b FROM t",
 ]
 
 ONE_WAY: set[str] = set()

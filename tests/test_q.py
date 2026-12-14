@@ -621,6 +621,34 @@ class TestSixthSweep(Validator):
         )
         self.assertEqual(back.sql("duckdb"), "SELECT NULLIF(-o, o) AS c FROM t")
 
+    def test_negative_lengths_and_positions(self):
+        # q's # and _ take a negative count from the end; SQL's is none.
+        self.validate(
+            "SELECT LPAD(s, n, '*') AS z FROM t",
+            'select z:{?[null x;`;`${$[y<1;"";y<=count x;y#x;((y-count x)#z),x]}'
+            '[;y;(),z] each string x]}[s;n;enlist "*"] from t',
+        )
+        self.validate(
+            "SELECT REPEAT(s, n) AS z FROM t",
+            'select z:{`${"",raze (0|y)#enlist x}[;y] each string x}[s;n] from t',
+        )
+        self.validate(
+            "SELECT SUBSTRING(s, n, 2) AS z FROM t",
+            "select z:{`${(a;0|(y+z-1)-a:0|y-1) sublist x}[;y;z] each string x}[s;n;2] from t",
+        )
+        self.validate(
+            "SELECT SUBSTRING(s, n) AS z FROM t", "select z:{`$(0|y-1)_' string x}[s;n] from t"
+        )
+        self.refuses("SELECT SUBSTRING(s, -2) AS z FROM t", "negative start")
+        self.refuses("SELECT SUBSTRING(s, 2, -1) AS z FROM t", "negative length")
+
+    def test_atan2_on_the_negative_x_axis(self):
+        self.validate(
+            "SELECT ATAN2(n, o) AS z FROM t",
+            "select z:{?[(x=0)&y=0;0f;?[(x=0)&y<0;3.141592653589793;"
+            "2*atan x%(sqrt (x*x)+y*y)+y]]}[n;o] from t",
+        )
+
     def test_star_rename_and_duplicate_names_refused(self):
         self.refuses("SELECT * RENAME (n AS m) FROM t", "RENAME")
         self.refuses("SELECT * EXCLUDE (o) REPLACE (1 AS n) FROM t", "EXCLUDE")

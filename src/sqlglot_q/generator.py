@@ -225,8 +225,13 @@ TRUNC = {
 }
 # Text functions, each over the rows: symbols go through their strings.
 REPLACE = ("{`$ssr[;y;z] each string x}", "{ssr[;y;z] each x}")
-SUBSTRING = ("{`$sublist[(y-1;z)] each string x}", "{sublist[(y-1;z)] each x}")
-SUBSTRING_FROM = ("{`$(y-1)_' string x}", "{(y-1)_' x}")
+# SQL's positions: from max(start, 1) to before start+length, none if that is
+# empty. q's _ and sublist read a negative start or count from the end.
+SUBSTRING = (
+    "{`${(a;0|(y+z-1)-a:0|y-1) sublist x}[;y;z] each string x}",
+    "{{(a;0|(y+z-1)-a:0|y-1) sublist x}[;y;z] each x}",
+)
+SUBSTRING_FROM = ("{`$(0|y-1)_' string x}", "{(0|y-1)_' x}")
 REVERSE = ("{`$reverse each string x}", "{reverse each x}")
 RUNNING_SUM = "{?[0=sums not null x;x 0N;sums x]}"
 # Running and sliding MAX and MIN through ranks (iasc iasc x), which order
@@ -1100,11 +1105,23 @@ class QGenerator(Generator):
         start, length = node.args.get("start"), node.args.get("length")
         if start is None:
             return self.refuse("SUBSTRING without a start has no q translation")
+        why = self.negative_position(node)
+        if why:
+            return self.refuse(why)
         if length is None:
             fn = SUBSTRING_FROM[0] if self.symbols else SUBSTRING_FROM[1]
             return f"{fn}[{self.sql(node.this)};{self.sql(start)}]"
         fn = SUBSTRING[0] if self.symbols else SUBSTRING[1]
         return f"{fn}[{self.sql(node.this)};{self.sql(start)};{self.sql(length)}]"
+
+    def negative_position(self, node: exp.Substring) -> str | None:
+        for key in ("start", "length"):
+            value = unparen(node.args.get(key)) if node.args.get(key) is not None else None
+            if isinstance(value, exp.Neg):
+                # DuckDB counts a negative start from the end and takes a
+                # negative length before the start; Postgres does neither.
+                return f"SUBSTRING with a negative {key} differs between SQL dialects"
+        return None
 
     def reverse_sql(self, node: exp.Reverse) -> str:
         fn = REVERSE[0] if self.symbols else REVERSE[1]
