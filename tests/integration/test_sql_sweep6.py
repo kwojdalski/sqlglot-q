@@ -154,6 +154,8 @@ READ_RUN = [
     "select o, n from t where not o>n",
     "select o, n from t where o<=n",
     "select c:o<n from t",
+    # sum o is named o by q, and the sort is on it, not on t's o.
+    "`o xdesc select sum o by g from t",
 ]
 
 

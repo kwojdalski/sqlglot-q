@@ -2621,11 +2621,42 @@ def sorted_by(parser: Statement, terms: list[exp.Ordered], target: exp.Expr) -> 
         return Sorted(this=inner, order=exp.Order(expressions=[*terms, *before]))
     if not is_query(target):
         parser.fail("xasc is read on a query or a table")
+    returned(parser, terms, target)
     if target.args.get("limit") or target.args.get("offset"):
         target = exp.select("*").from_(exp.Subquery(this=target))
     before = target.args["order"].expressions if target.args.get("order") else []
     target.set("order", exp.Order(expressions=[*terms, *before]))
     return target
+
+
+def returned(parser: Statement, terms: list[exp.Ordered], target: exp.Expr) -> None:
+    """`c xasc q sorts q's result on its column c: one q returns. A computed
+    column unnamed is named by q after its first column (sum o is o), and
+    named so here, as ORDER BY reads the name."""
+    if not isinstance(target, exp.Select) or any(
+        isinstance(e, exp.Star) or e.find(exp.Star) and not isinstance(e, exp.Alias)
+        for e in target.expressions
+    ):
+        return
+    outputs: dict[str, exp.Expr] = {}
+    for item in target.expressions:
+        if isinstance(item, exp.Alias):
+            outputs.setdefault(item.alias, item)
+        elif isinstance(item, exp.Column):
+            outputs.setdefault(item.name, item)
+        else:
+            first = next(item.find_all(exp.Column), None)
+            outputs.setdefault(first.name if first is not None else "x", item)
+    for term in terms:
+        if not isinstance(term.this, exp.Column):
+            continue
+        name = term.this.name
+        item = outputs.get(name)
+        if item is None:
+            parser.fail(f"xasc on {name}, a column the query does not return")
+        if not isinstance(item, (exp.Alias, exp.Column)):
+            item.replace(exp.alias_(item.copy(), name))
+            outputs[name] = item
 
 
 def with_modifier(target: exp.Expr, **mods) -> exp.Expr:

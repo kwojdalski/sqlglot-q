@@ -595,6 +595,14 @@ class TestSixthSweepReading(unittest.TestCase):
             self.read("select from t where o<=n"), "SELECT * FROM t WHERE (o <= n) OR (o IS NULL)"
         )
 
+    def test_sort_on_returned_columns(self):
+        self.assertEqual(
+            self.read("`o xdesc select sum o by g from t"),
+            "SELECT g, COALESCE(SUM(o), 0) AS o FROM t GROUP BY g ORDER BY o DESC",
+        )
+        with self.assertRaises(sqlglot.errors.ParseError):
+            self.read("`g xasc select c:o from t")
+
     def test_spellings_the_writer_does_not_keep(self):
         self.assertEqual(
             self.read("select from t where not not 7<>o"),
