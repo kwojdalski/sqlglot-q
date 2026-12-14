@@ -117,6 +117,10 @@ QUERIES = [
     "SELECT * REPLACE (COALESCE(n, 0) AS n) FROM t",
     "SELECT t.* REPLACE (n * 2 AS n, o + 1 AS o) FROM t WHERE x > 0",
     "SELECT t.* EXCLUDE (n) FROM t",
+    # A table's column list renames its first columns; LIMIT NULL is none.
+    "SELECT * FROM t AS a(p, q)",
+    "SELECT a.p, o FROM t AS a(p) WHERE p > 'a'",
+    "SELECT o FROM t LIMIT NULL",
 ]
 
 ONE_WAY: set[str] = set()

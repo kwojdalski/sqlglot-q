@@ -576,6 +576,28 @@ class TestSixthSweep(Validator):
         )
         self.validate("SELECT t.* EXCLUDE (n) FROM t", "delete n from (select from t)")
 
+    def test_clauses_no_handler_reads_are_refused(self):
+        self.refuses("SELECT * FROM t USING SAMPLE 50%", "SAMPLE")
+        self.refuses("SELECT o FROM t LIMIT 10 PERCENT", "PERCENT")
+        self.refuses("SELECT * FROM t PIVOT (SUM(o) FOR g IN ('a', 'b'))", "PIVOTS")
+        self.refuses(
+            "SELECT SUM(o) OVER (ORDER BY o ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW) FROM t",
+            "EXCLUDE",
+        )
+        for dialect, sql, word in [
+            ("oracle", "SELECT o FROM t START WITH o = 1 CONNECT BY PRIOR o = n", "CONNECT"),
+            ("postgres", "SELECT o INTO z FROM t", "INTO"),
+            ("tsql", "SELECT TOP 2 WITH TIES o FROM t ORDER BY o", "WITH TIES"),
+            ("clickhouse", "SELECT o FROM t LIMIT 1 BY g", "BY"),
+            ("bigquery", "SELECT AS STRUCT o FROM t", "KIND"),
+        ]:
+            with self.assertRaisesRegex(sqlglot.errors.UnsupportedError, word):
+                sqlglot.transpile(sql, read=dialect, write="q")
+
+    def test_null_limit_and_table_column_aliases(self):
+        self.validate("SELECT o FROM t LIMIT NULL", "select o from t")
+        self.validate("SELECT * FROM t AS a(p, q)", "select from (`p`q xcol t)")
+
     def test_star_rename_and_duplicate_names_refused(self):
         self.refuses("SELECT * RENAME (n AS m) FROM t", "RENAME")
         self.refuses("SELECT * EXCLUDE (o) REPLACE (1 AS n) FROM t", "EXCLUDE")

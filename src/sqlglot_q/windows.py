@@ -130,7 +130,12 @@ def plan(gen: QGenerator, win: exp.Window):
     value, tie_fix, needs_order = function(gen, win, order_cols, bool(terms))
     if needs_order and not terms:
         raise Refused(f"{win.this.sql()} OVER needs an ORDER BY to have a q form")
-    frame = frame_of(win.args.get("spec"), bool(terms))
+    spec = win.args.get("spec")
+    exclude = spec.args.get("exclude") if spec is not None else None
+    if exclude is not None and exclude.name.upper() != "NO OTHERS":
+        # EXCLUDE CURRENT ROW, GROUP, TIES: q's running functions take them all.
+        raise Refused("a window frame's EXCLUDE has no q translation")
+    frame = frame_of(spec, bool(terms))
     if isinstance(frame, tuple) and frame[0] == "range_time" and any(t[1] for t in terms):
         raise Refused("a RANGE frame of time is translated over an ascending ORDER BY")
     if isinstance(frame, tuple) and frame[0] == "range_time":

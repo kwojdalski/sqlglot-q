@@ -2427,10 +2427,10 @@ def table(parser: Statement, name: str) -> exp.Table:
 
 def as_table(parser: Statement, node: exp.Expr) -> exp.Expr:
     if isinstance(node, exp.Paren) and isinstance(
-        node.this, (exp.Column, TableLiteral, exp.Subquery)
+        node.this, (exp.Column, TableLiteral, exp.Subquery, exp.Table)
     ):
         node = node.this
-    if isinstance(node, exp.Subquery) and node.args.get("alias"):
+    if isinstance(node, (exp.Subquery, exp.Table)) and node.args.get("alias"):
         return node  # `a`b xcol q: q with its columns renamed
     if isinstance(node, TableLiteral):
         # ([] k:1 2;s:`a`b) as a source: (VALUES (1, 'a'), (2, 'b')) AS q_v(k, s).
@@ -2768,6 +2768,13 @@ def renamed(parser: Statement, names: exp.Expr, target: exp.Expr) -> exp.Expr:
             this=exp.to_identifier("q_c"), columns=[exp.to_identifier(n) for n in new]
         )
         return exp.Subquery(this=bare(target), alias=alias)
+    if isinstance(bare(target), exp.Column) and not bare(target).table:
+        # `p`q xcol t: FROM t AS t(p, q), whose list renames t's first columns.
+        name = bare(target).name
+        alias = exp.TableAlias(
+            this=exp.to_identifier(name), columns=[exp.to_identifier(n) for n in new]
+        )
+        return exp.Table(this=exp.to_identifier(name), alias=alias)
     if not isinstance(target, exp.Select):
         parser.fail("xcol is read on a select")
     items = target.expressions

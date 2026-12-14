@@ -868,6 +868,10 @@ def limited(gen: QGenerator, node: exp.Select, text: str) -> str:
             return gen.refuse("FETCH ... WITH TIES or PERCENT has no q translation here")
         count = limit.args.get("count") or exp.Literal.number(1)
         limit = exp.Limit(expression=count)
+    if limit is not None and isinstance(limit.expression, exp.Null):
+        limit = None  # LIMIT NULL: no limit
+    if offset is not None and isinstance(offset.expression, exp.Null):
+        offset = None  # OFFSET NULL: none skipped
     n = gen.sql(limit.expression) if limit is not None else None
     m = gen.sql(offset.expression) if offset is not None else None
     # sublist, not #: n#t repeats t's rows when it has fewer than n.

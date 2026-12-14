@@ -797,6 +797,10 @@ class QGenerator(Generator):
         handler = self._q_dispatch.get(type(expression))
         if handler is None:
             return self.refuse(f"{type(expression).__name__} has no q translation")
+        clause = dropped(expression)
+        if clause:
+            # A clause no handler reads would be dropped, and the rows with it.
+            return self.refuse(f"{clause} has no q translation")
         if not getattr(self, "_lifting", False) and lifted(expression):
             # Text functions run over the rows: each string x of a symbol
             # atom walks its characters. A constant one runs over a list of
@@ -846,6 +850,11 @@ class QGenerator(Generator):
     def table_sql(self, node: exp.Table) -> str:
         if node.args.get("db") or node.args.get("catalog"):
             return self.refuse(f"{node.sql()}: a qualified table name has no q form")
+        alias = node.args.get("alias")
+        if alias is not None and alias.columns:
+            # FROM t AS a(p, q): t with its first columns renamed, as xcol does.
+            names = "".join(f"`{self.name(c.name)}" for c in alias.columns)
+            return f"({names} xcol {self.name(node.name)})"
         return self.name(node.name)
 
     def literal_sql(self, node: exp.Literal) -> str:
@@ -2651,6 +2660,41 @@ def number(text: str) -> str:
         return "0w" if value > 0 else "-0w"
     out = repr(value)
     return out if any(c in out for c in ".e") else f"{out}f"
+
+
+# Arguments of a query, a set operation or a table that no handler reads:
+# each changes the rows (TABLESAMPLE, CONNECT BY, PIVOT, INTO, AS STRUCT,
+# time travel, a partition), so a node carrying one is refused, not written
+# without it.
+QUERY_CLAUSES = (
+    "kind", "into", "match", "laterals", "connect", "pivots", "prewhere", "distribute",
+    "sort", "cluster", "sample", "settings", "format", "options", "for_", "exclude",
+)  # fmt: skip
+TABLE_CLAUSES = (
+    "laterals", "pivots", "system_time", "version", "format", "pattern", "ordinality",
+    "when", "partition", "changes", "rows_from", "sample", "joins",
+)  # fmt: skip
+
+
+def dropped(node: exp.Expr) -> str | None:
+    """The first clause of node the writer would drop, if any."""
+    if isinstance(node, exp.Table):
+        keys = TABLE_CLAUSES
+    elif isinstance(node, (exp.Select, exp.Subquery, exp.SetOperation)):
+        keys = QUERY_CLAUSES
+    else:
+        return None
+    for key in keys:
+        if node.args.get(key):
+            return key.rstrip("_").upper()
+    limit = node.args.get("limit") if not isinstance(node, exp.Table) else None
+    if isinstance(limit, (exp.Limit, exp.Fetch)):
+        options = limit.args.get("limit_options")
+        if options and (options.args.get("percent") or options.args.get("with_ties")):
+            return "LIMIT ... PERCENT or WITH TIES"
+        if limit.args.get("expressions"):
+            return "LIMIT ... BY"
+    return None
 
 
 def like_pattern(sql: str, escape: str | None = None) -> str:
