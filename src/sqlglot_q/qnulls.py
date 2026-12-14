@@ -113,8 +113,10 @@ def null_comparison(node: exp.Expr) -> exp.Expr:
         x, other = node.this, node.expression
         if isinstance(x, exp.Null):
             x, other = other, x
-        if not isinstance(other, exp.Null) or isinstance(x, exp.Null):
+        if not isinstance(other, exp.Null):
             return node
+        if isinstance(x, exp.Null):
+            return exp.Boolean(this=isinstance(node, exp.NullSafeEQ))  # 0N=0N
         test = exp.Is(this=x.copy(), expression=exp.Null())
         return test if isinstance(node, exp.NullSafeEQ) else exp.Not(this=test)
     if type(node) not in AGAINST_NULL:

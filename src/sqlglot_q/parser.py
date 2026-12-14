@@ -436,7 +436,7 @@ class Statement:
                 # 1+n>2 is 1 or 2 in q, a boolean being 0 or 1; SQL refuses
                 # arithmetic on a boolean.
                 self.fail("arithmetic on a boolean has no SQL form here")
-        node = node.transform(literal).transform(null_comparison)
+        node = node.transform(literal).transform(null_comparison).transform(tidy)
         node = canonical(faithful(filtered_aggregates(node)))
         for found in node.find_all(exp.Intersect, exp.Except):
             if found.meta.get("q_bare"):
@@ -1545,6 +1545,9 @@ class Statement:
             # = on a string compares it character by character; SQL's = on
             # strings is q's ~\: (match each).
             self.fail("= on a string compares characters: SQL equality is ~\\:")
+        if op in ("^", "|", "&") and mixed(left, right):
+            # `a^`a=`b, x|n>2: a boolean with a value, no SQL type holds both.
+            self.fail(f"{op} of a condition and a value has no SQL form")
         if op in ("&", "and") and guard_of(left, right):
             # (not null a)&a<3: the generator's guard for SQL's a < 3, which
             # is never true on a null already. Under a guard, q's null-safe
@@ -1669,12 +1672,8 @@ class Statement:
         if op == "^":
             if isinstance(bare(left), exp.Null):
                 return right  # 0N^y: nothing to fill y's nulls with
-            from sqlglot_q.generator import condition_like
-
-            tests = [condition_like(bare(x)) and bare(x).find(exp.Predicate) for x in (left, right)]
-            if any(tests) and not all(tests):
-                # `a^`a=`b fills a boolean with a symbol: no SQL type holds both.
-                self.fail("^ of a condition and a value has no SQL form")
+            if isinstance(bare(right), exp.Null):
+                return left  # x^0N: every value filled from x
             # x^y is y with its nulls filled from x: COALESCE(y, x).
             items = right.expressions if isinstance(right, exp.Coalesce) else []
             first = right.this if isinstance(right, exp.Coalesce) else right
@@ -2858,6 +2857,41 @@ ARITHMETIC = (
     exp.Upper,
     exp.Lower,
 )
+
+
+def mixed(left: exp.Expr, right: exp.Expr) -> bool:
+    """One side a comparison (a q boolean), the other a value."""
+    from sqlglot_q.generator import condition_like
+
+    def test(x):
+        x = bare(x)
+        tests = (exp.Predicate, exp.NullSafeEQ, exp.NullSafeNEQ)
+        return condition_like(x) and x.find(*tests) is not None
+
+    def value(x):
+        x = bare(x)
+        if condition_like(x) or isinstance(x, (exp.Null, exp.Boolean, NoNulls)):
+            return False
+        # Nothing of a condition in it: not any null (...), a guard, is one.
+        return x.find(exp.Not, exp.Predicate, exp.Connector, exp.Boolean) is None
+
+    return (test(left) and value(right)) or (test(right) and value(left))
+
+
+def tidy(node: exp.Expr) -> exp.Expr:
+    """Spellings the writer does not keep: NOT NOT p is p, NOT of a
+    constant is the other constant, a CASE's ELSE NULL is no ELSE."""
+    from sqlglot_q.generator import condition_like
+
+    if isinstance(node, exp.Not):
+        inner = bare(node.this)
+        if isinstance(inner, exp.Boolean):
+            return exp.Boolean(this=not inner.this)
+        if isinstance(inner, exp.Not) and condition_like(bare(inner.this)):
+            return bare(inner.this)
+    if isinstance(node, exp.Case) and isinstance(node.args.get("default"), exp.Null):
+        node.set("default", None)
+    return node
 
 
 def spread_value(value: exp.Expr) -> exp.Expr:

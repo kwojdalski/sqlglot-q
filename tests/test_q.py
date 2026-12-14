@@ -581,6 +581,23 @@ class TestSixthSweepReading(unittest.TestCase):
         with self.assertRaises(sqlglot.errors.ParseError):
             self.read("select c:1+n>2 from t")
 
+    def test_spellings_the_writer_does_not_keep(self):
+        self.assertEqual(
+            self.read("select from t where not not 7<>o"),
+            "SELECT * FROM t WHERE 7 IS DISTINCT FROM o",
+        )
+        self.assertEqual(
+            self.read("select a:last ?[1>=n;1;0n] from t"),
+            "SELECT LAST(CASE WHEN (1 >= n) OR (n IS NULL) THEN 1 END) AS a FROM t",
+        )
+        self.assertEqual(self.read("select c:x^0n from t"), "SELECT x AS c FROM t")
+        self.assertEqual(
+            self.read("select from t where (s in `a`b)|not x<0n"),
+            "SELECT * FROM t WHERE (s IN ('a', 'b')) OR TRUE",
+        )
+        with self.assertRaises(sqlglot.errors.ParseError):
+            self.read("select from t where (floor n)|-1<>o")
+
     def test_string_match_unguarded_is_null_safe(self):
         self.assertEqual(
             self.read("select g from t where not (g~'s)"),

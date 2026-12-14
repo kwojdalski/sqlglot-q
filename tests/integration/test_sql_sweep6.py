@@ -141,6 +141,10 @@ READ_RUN = [
     "select c:o&n from t",
     "select c:(o|1)&(7|n) from t",
     "select c:0n^neg abs n from t",
+    "select c:x^0n from t",
+    "select a:last ?[1>=n;1;0n] from t",
+    "select from t where not not 7<>o",
+    "select from t where (s in `a`b)|not x<0n",
 ]
 
 
