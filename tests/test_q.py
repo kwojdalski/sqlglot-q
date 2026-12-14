@@ -425,6 +425,26 @@ class TestSixthSweep(Validator):
             "select a:first 1, m:last asc n from t",
         )
 
+    def test_ilike_writes_lower_as_lower_does(self):
+        self.validate(
+            "SELECT o FROM t WHERE 'b' || 'a' ILIKE 'B%'",
+            'select o from t where (lower `$((enlist "b"),(enlist "a"))) like "b*"',
+        )
+
+    def test_least_fold_is_parenthesised_as_nested(self):
+        self.validate(
+            "SELECT LEAST(o, n, 2) AS a FROM t",
+            "select a:?[null (?[null o;n;?[null n;o;o&n]]);2;"
+            "?[null 2;(?[null o;n;?[null n;o;o&n]]);(?[null o;n;?[null n;o;o&n]])&2]] from t",
+        )
+
+    def test_null_boolean_is_one_token(self):
+        self.validate("SELECT CAST(NULL AS BOOLEAN) AS u", "([] u:enlist 0b)")
+        self.validate(
+            "SELECT COALESCE(CAST(NULL AS BOOLEAN), NULL) AS z FROM t",
+            "select z:{(count x)#y}[i;0b] from t",
+        )
+
     def test_constant_filter(self):
         self.validate(
             "SELECT SUM(o) FILTER (WHERE TRUE) AS a FROM t",

@@ -88,6 +88,18 @@ QUERIES = [
     # A comparison under a CAST in WHERE: the guard and its reading settle.
     "SELECT o FROM t WHERE CAST(n < 3 AS INT) = 1",
     "SELECT o FROM t WHERE CAST(n > 3 AS INT) = 0",
+    # A cast of a condition that may be unknown: its NOT stays q's not.
+    "SELECT CAST((n > 1 AND x > 2) AS INT) AS a, CAST((n > 1 OR x > 2) AS INT) AS b FROM t",
+    "SELECT CAST(s LIKE 'a%' AS INT) AS z FROM t",
+    # ILIKE of a concatenation, written as LOWER(...) LIKE is.
+    "SELECT o FROM t WHERE g || s ILIKE 'A%'",
+    "SELECT o FROM t WHERE 'b' || 'a' ILIKE 'B%'",
+    # LEAST of three, the same nested or flat.
+    "SELECT LEAST(o, n, 2) AS a, LEAST(LEAST(1, o), x) AS b FROM t",
+    "SELECT COUNT(*) AS c FROM t GROUP BY LEAST(LEAST(1, o), n)",
+    # Every argument null, and a cast of a condition unknown on every row.
+    "SELECT COALESCE(CAST(NULL AS INT), NULL) AS z FROM t",
+    "SELECT CAST(NULL LIKE 'a' AS INT) AS z FROM t",
 ]
 
 ONE_WAY: set[str] = set()

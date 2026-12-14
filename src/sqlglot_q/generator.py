@@ -462,6 +462,12 @@ def atomic(node: exp.Expr) -> bool:
         return True  # a timespan literal
     if type(node).__name__ in ("QText", "Spread"):
         return True  # q_qtext parenthesises it itself; spread_sql too
+    if (
+        isinstance(node, exp.Cast)
+        and isinstance(node.this, exp.Null)
+        and node.to.is_type("boolean")
+    ):
+        return True  # 0b, as cast_sql writes it
     if isinstance(node, exp.Cast) and is_text(node.this) and node.to.this in TEMPORAL:
         return True  # DATE '...' is a q date literal
     # A subquery prints parenthesised already (q_subquery).
@@ -637,7 +643,11 @@ class QGenerator(Generator):
                 # COALESCE(NULL, x) is x: a NULL argument never decides it.
                 args = [node.this, *node.expressions]
                 kept = [a for a in args if not (isinstance(a, exp.Null) or null_cast(a))]
-                if kept and len(kept) < len(args):
+                if not kept:
+                    # Every argument null: the result is the typed one, if any.
+                    typed = [a for a in args if null_cast(a)]
+                    return (typed or [exp.Null()])[0].copy()
+                if len(kept) < len(args):
                     if len(kept) == 1:
                         return kept[0].copy()
                     return exp.Coalesce(
@@ -1205,7 +1215,9 @@ class QGenerator(Generator):
         if not (isinstance(pattern, exp.Literal) and pattern.is_string):
             return self.refuse("ILIKE is only translated with a literal pattern")
         text = like_pattern(pattern.this.lower())
-        return f"(lower {self.sql(node.this)}) like {self.chars(text)}"
+        # LOWER's own q, so ILIKE and LOWER(x) LIKE read back the same.
+        subject = exp.Lower(this=node.this.unnest().copy())
+        return f"({self.sql(subject)}) like {self.chars(text)}"
 
     def vector(self, items: list[exp.Expr]) -> str:
         """A q list of literals: `1 2 3`, `` `a`b ``, or `(x;y)` when it must be general."""
@@ -1349,8 +1361,9 @@ class QGenerator(Generator):
         # promotes a long against a float as SQL does.
         items = [node.this, *node.expressions]
         text = self.operand(items[0])
-        for item in items[1:]:
-            x, y = text, self.operand(item)
+        for at, item in enumerate(items[1:]):
+            # The fold so far parenthesised, as LEAST(LEAST(a, b), c) is.
+            x, y = (f"({text})" if at else text), self.operand(item)
             text = f"?[null {x};{y};?[null {y};{x};{x}&{y}]]"
         return text
 
@@ -1598,8 +1611,11 @@ class QGenerator(Generator):
         if kind not in TYPES:
             return self.refuse(f"CAST to {node.to.sql()} has no q type here")
         name = TYPES[kind][0]
-        from sqlglot_q.truth import three_valued
+        from sqlglot_q.truth import null_condition, three_valued
 
+        if name != "boolean" and null_condition(node.this) and not isinstance(node.this, exp.Null):
+            # Unknown on every row: a NULL of the type.
+            return self.sql(exp.Cast(this=exp.Null(), to=node.to.copy()))
         if name != "boolean" and three_valued(node.this):
             # CAST(n < 3 AS INT) is NULL where n is: q's boolean n<3 is 1b
             # there, so SUM(CAST(n < 3 AS INT)) would count it.
