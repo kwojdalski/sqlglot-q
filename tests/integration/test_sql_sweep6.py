@@ -1,0 +1,119 @@
+"""The sixth sweep's queries, found by fuzzing both directions: each runs in
+DuckDB as SQL and in q as its translation, and reads back to the same q
+(tests/test_roundtrip.py, which also checks the SQL read back gives DuckDB
+the same rows)."""
+
+from __future__ import annotations
+
+import pytest
+import sqlglot
+
+from tests.integration.harness import run_duckdb, run_q, same
+from tests.integration.test_sql_more import DATA
+
+QUERIES = [
+    # An aggregate over a constant reads it once per row, as SQL does: q's
+    # sum 2 is 2, and count `x where not null `x indexes an atom.
+    "SELECT COUNT(1) AS a, SUM(2) AS b, COUNT(NULL) AS c FROM t",
+    "SELECT g, COUNT('x') AS a, SUM(1) AS b FROM t GROUP BY g",
+    "SELECT MEDIAN(2.5) AS m, COUNT(DISTINCT 7) AS d, STDDEV_SAMP(2.0) AS s FROM t",
+    "SELECT MIN(2) AS a, AVG(3) AS b, SUM(4) AS c FROM t WHERE o > 100",
+    "SELECT g, SUM(2) OVER (PARTITION BY g) AS a FROM t",
+    # A constant FILTER keeps every row (o where 1b is the first only), and
+    # a constant's FILTER is kept (it was dropped).
+    "SELECT SUM(o) FILTER (WHERE TRUE) AS a, SUM(o) FILTER (WHERE FALSE) AS b FROM t",
+    "SELECT COUNT('x') FILTER (WHERE o > 1) AS a, MEDIAN(2) FILTER (WHERE o > 1) AS m FROM t",
+    "SELECT g, COUNT(2) FILTER (WHERE n > 2) AS a FROM t GROUP BY g",
+    # COUNT and MEDIAN of an expression, and FILTER on them, read back.
+    "SELECT COUNT(o + 1) AS a, MEDIAN(x + 1) AS m, COUNT(DISTINCT o + 1) AS d FROM t",
+    "SELECT g, COUNT(UPPER(s)) AS a FROM t GROUP BY g",
+    "SELECT COUNT(g) FILTER (WHERE o > 1) AS a, MEDIAN(x) FILTER (WHERE o > 1) AS m FROM t",
+    "SELECT COUNT(DISTINCT g) FILTER (WHERE n < 3) AS a FROM t",
+    "SELECT STRING_AGG(g, ',') FILTER (WHERE v > 10) AS a FROM u",
+    # IF is CASE: a null of the other branch's type, not a long null.
+    "SELECT IF(o > 1, g, NULL) AS z FROM t",
+    "SELECT IF(o > 1, NULL, d) AS z FROM t",
+    # A comparison as a value is unknown where SQL says so.
+    "SELECT o FROM t WHERE (n < 3) = TRUE",
+    "SELECT o FROM t WHERE (n < 3) <> FALSE",
+    "SELECT o, (n < 3) IS NULL AS a, (n < x) IS NOT NULL AS b FROM t",
+    "SELECT o, (n < 3) IS NOT DISTINCT FROM TRUE AS z FROM t",
+    "SELECT o, (n < 3) IS DISTINCT FROM (o > 1) AS z FROM t",
+    "SELECT SUM(CAST(n < 3 AS INT)) AS a FROM t",
+    "SELECT o, CAST(n < 3 AS INT) AS a, CAST(n < 3 AS INT) IS NULL AS b FROM t",
+    "SELECT COUNT(n < 3) AS a, COUNT(n < x) AS b FROM t",
+    "SELECT o FROM t WHERE (n < 3) IS NULL",
+    "SELECT o FROM t WHERE ((n < 3) AND (o > 1)) IS NULL",
+    # NOT of IS TRUE / IS FALSE / COALESCE(p, FALSE) over a connective.
+    "SELECT o FROM t WHERE NOT ((n < 3 OR o > 1) IS TRUE)",
+    "SELECT o FROM t WHERE NOT COALESCE(n < 3 OR o > 1, FALSE)",
+    "SELECT o FROM t WHERE (n < 3 OR o > 1) IS FALSE",
+    "SELECT o FROM t WHERE NOT ((n < 3 AND o > 1) IS TRUE)",
+    # A NULL condition is never true, NOT of it neither.
+    "SELECT o FROM t WHERE CAST(NULL AS BOOLEAN)",
+    "SELECT o FROM t WHERE NOT CAST(NULL AS BOOLEAN)",
+    "SELECT o, CASE WHEN CAST(NULL AS BOOLEAN) THEN 1 ELSE 2 END AS z FROM t",
+    "SELECT SUM(o) FILTER (WHERE NOT CAST(NULL AS BOOLEAN)) AS a FROM t",
+    "SELECT o FROM t WHERE STARTS_WITH(NULL, 'a') OR o > 1",
+    "SELECT COALESCE(NULL, n, 3) AS a, COALESCE(CAST(NULL AS DATE), d) AS b FROM t",
+    # x IN (a column, ...) is x = a OR ..., row by row.
+    "SELECT o FROM t WHERE o IN (n, 3)",
+    "SELECT o FROM t WHERE o NOT IN (n, 3)",
+    "SELECT o FROM t WHERE 3 IN (o, n)",
+    "SELECT o FROM t WHERE g IN (s, 'a')",
+    # A typed null of a temporal literal is enlisted: 2024.01.01 0N is a
+    # list of two dates.
+    "SELECT o, CASE WHEN o > 1 THEN DATE '2024-01-01' END AS z FROM t",
+    "SELECT o, NULLIF(DATE '2024-01-31', d) AS z FROM t",
+    "SELECT o, CASE WHEN o > 1 THEN INTERVAL 1 DAY END AS z FROM t",
+    # A DOUBLE cast to an integer rounds half to even; reads back as one.
+    "SELECT o, CAST(2.5e0 AS BIGINT) AS a, CAST(-2.5e0 AS INT) AS b FROM t",
+    # A window named as a column the select also reads.
+    "SELECT ROW_NUMBER() OVER (ORDER BY o, s) AS n, n + 1 AS m FROM t",
+    "SELECT SUM(o) OVER (PARTITION BY g) AS n, n FROM t",
+    # GROUP BY of constants only.
+    "SELECT 'b' AS z FROM t GROUP BY 1",
+    "SELECT 1 AS one FROM t WHERE o > 100 GROUP BY 1",
+    # The guard under LOWER and UPPER.
+    "SELECT n FROM t WHERE LOWER(s) NOT LIKE 'a%'",
+    "SELECT n FROM t WHERE UPPER(s) NOT LIKE 'A%'",
+    "SELECT n FROM t WHERE LOWER(s) LIKE 'A%'",
+    "SELECT n FROM t WHERE LOWER(g) < 'b'",
+]
+
+ONE_WAY: set[str] = set()
+
+
+@pytest.fixture(scope="module")
+def answers():
+    qs = [sqlglot.transpile(sql, read="duckdb", write="q")[0] for sql in QUERIES]
+    return dict(zip(QUERIES, zip(qs, run_q(DATA, qs), strict=True), strict=True))
+
+
+@pytest.mark.parametrize("sql", QUERIES, ids=QUERIES)
+def test_q_returns_what_duckdb_returns(answers, sql):
+    q, got = answers[sql]
+    expected = run_duckdb(DATA, sql)
+    assert not isinstance(got, str), f"q refused {q}: {got}"
+    ordered = bool(sqlglot.parse_one(sql, read="duckdb").args.get("order"))
+    assert same(got, expected, ordered), f"{q}\nq:      {got}\nduckdb: {expected}"
+
+
+# q read back: run in q and, as SQL, in DuckDB, the same rows.
+READ_RUN = [
+    # q's `long$ rounds a float half away from zero: 2.5 is 3, as ROUND.
+    "select z:`long$x+1 from t",
+    "select z:`int$x*3 from t",
+    # (lower s) like "A*" matches nothing: the lowered text has no A.
+    'select from t where (lower s) like "A*"',
+    'select from t where (lower s) like "a*"',
+    "select a:count (n+1) where not null (n+1) from t",
+]
+
+
+@pytest.mark.parametrize("q", READ_RUN, ids=READ_RUN)
+def test_q_read_back_runs_the_same(q):
+    got = run_q(DATA, [q])[0]
+    assert not isinstance(got, str), got
+    sql = sqlglot.transpile(q, read="q", write="duckdb")[0]
+    assert same(got, run_duckdb(DATA, sql), False), sql

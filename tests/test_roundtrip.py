@@ -50,6 +50,8 @@ from tests.integration.test_sql_sweep4 import TICK_QUERIES as SWEEP4_TICKS
 from tests.integration.test_sql_sweep5 import ONE_WAY as ONE_WAY5
 from tests.integration.test_sql_sweep5 import QUERIES as SWEEP5
 from tests.integration.test_sql_sweep5 import TICK_QUERIES as SWEEP5_TICKS
+from tests.integration.test_sql_sweep6 import ONE_WAY as ONE_WAY6
+from tests.integration.test_sql_sweep6 import QUERIES as SWEEP6
 from tests.integration.test_sqlglot_native import DATA as NATIVE_DATA
 from tests.integration.test_sqlglot_native import QUERIES as NATIVE
 from tests.integration.test_sqlglot_native import SCRIPTS
@@ -103,6 +105,7 @@ SQL = (
     + [q for q in SWEEP3 + SWEEP3_CALENDAR if q not in ONE_WAY3]
     + [q for q in SWEEP4 + SWEEP4_TICKS if q not in ONE_WAY4]
     + [q for q in SWEEP5 + SWEEP5_TICKS if q not in ONE_WAY5]
+    + [q for q in SWEEP6 if q not in ONE_WAY6]
 )
 from tests.integration.test_reading import QUERIES as READING  # noqa: E402
 
@@ -134,6 +137,7 @@ SELECTS += [(sql, False) for sql in SWEEP2 if sql not in ONE_WAY]
 SELECTS += [(sql, False) for sql in SWEEP3 + SWEEP3_CALENDAR if sql not in ONE_WAY3]
 SELECTS += [(sql, False) for sql in SWEEP4 + SWEEP4_TICKS if sql not in ONE_WAY4]
 SELECTS += [(sql, False) for sql in SWEEP5 + SWEEP5_TICKS if sql not in ONE_WAY5]
+SELECTS += [(sql, False) for sql in SWEEP6 if sql not in ONE_WAY6]
 
 
 @pytest.mark.parametrize(("sql", "ordered"), SELECTS, ids=[s for s, _ in SELECTS])
@@ -161,6 +165,7 @@ def test_sql_read_back_from_q_means_the_same(sql, ordered):
         or sql in SWEEP3
         or sql in SWEEP4
         or sql in SWEEP5
+        or sql in SWEEP6
         else TABLES
     )
     assert same(run_duckdb(tables, back), run_duckdb(tables, sql), ordered), back

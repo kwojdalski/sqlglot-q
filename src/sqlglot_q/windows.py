@@ -51,6 +51,18 @@ def chain(gen: QGenerator, items: list[exp.Expr], source: str) -> tuple[list[exp
     items = [i.copy() for i in items]
     text = source
     made = 0
+    # Columns the items read: a window named one of them is computed under a
+    # name of its own, or update would overwrite the column for the items
+    # (and the windows) after it, where SQL's alias shadows nothing.
+    read = {c.name for i in items for c in i.find_all(exp.Column)}
+
+    def fresh() -> str:
+        nonlocal made
+        while f"w{made}" in read:
+            made += 1
+        made += 1
+        return f"w{made - 1}"
+
     try:
         for n, item in enumerate(items):
             wins = list(item.find_all(exp.Window))
@@ -64,8 +76,8 @@ def chain(gen: QGenerator, items: list[exp.Expr], source: str) -> tuple[list[exp
             same = all(p[:2] == shared[0][:2] for p in shared)
             mixed = any(p[3] for p in shared) and any(p[4] == "rows" for p in shared)
             if same and not mixed:
-                name = item.alias if isinstance(item, exp.Alias) else f"w{made}"
-                made += 0 if isinstance(item, exp.Alias) else 1
+                own = isinstance(item, exp.Alias) and item.alias not in read
+                name = item.alias if own else fresh()
                 # Held under a parent, so a window that is the whole body can
                 # be replaced too.
                 holder = exp.Paren(this=body.copy())
@@ -76,10 +88,11 @@ def chain(gen: QGenerator, items: list[exp.Expr], source: str) -> tuple[list[exp
                     value = holder.this.this
                 text = stage(gen, shared[0], value, any(p[3] for p in shared), name, text)
                 items[n] = exp.column(name)
+                if isinstance(item, exp.Alias) and not own:
+                    items[n] = exp.alias_(exp.column(name), item.alias)
                 continue
             for win, p in zip(list(item.find_all(exp.Window)), shared, strict=True):
-                name = f"w{made}"
-                made += 1
+                name = fresh()
                 text = stage(gen, p, p[2], p[3], name, text)
                 if win is item.this and isinstance(item, exp.Alias):
                     items[n] = exp.column(name)

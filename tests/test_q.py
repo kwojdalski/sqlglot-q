@@ -406,3 +406,130 @@ class TestRefusals(Validator):
             unsupported_level=ErrorLevel.IGNORE,
         )[0]
         self.assertIn("'unsupported", q)
+
+
+class TestSixthSweep(Validator):
+    read = "duckdb"
+
+    def test_aggregate_of_a_constant_is_per_row(self):
+        self.validate(
+            "SELECT SUM(2) FROM t", "select sum {$[all null x;x 0N;x]} ({(count x)#y}[i;2]) from t"
+        )
+        self.validate(
+            "SELECT COUNT('x') AS a FROM t",
+            "select a:count ({(count x)#y}[i;`x]) where not null ({(count x)#y}[i;`x]) from t",
+        )
+        # PERCENTILE_CONT's this is its fraction; FIRST is the same either way.
+        self.validate(
+            "SELECT 1 AS a, MAX(n) AS m FROM t",
+            "select a:first 1, m:last asc n from t",
+        )
+
+    def test_constant_filter(self):
+        self.validate(
+            "SELECT SUM(o) FILTER (WHERE TRUE) AS a FROM t",
+            "select a:sum {$[all null x;x 0N;x]} o where ({(count x)#y}[i;1b]) from t",
+            read="duckdb",
+        )
+        self.validate(
+            "SELECT COUNT('x') FILTER (WHERE o > 1) AS a FROM t",
+            "select a:count (?[o>1;`x;(enlist `x) 0N]) "
+            "where not null (?[o>1;`x;(enlist `x) 0N]) from t",
+            read="duckdb",
+        )
+
+    def test_if_is_case(self):
+        self.validate(
+            "SELECT IF(o > 1, g, NULL) AS z FROM t", "select z:?[o>1;g;g 0N] from t", read="duckdb"
+        )
+
+    def test_comparison_as_value_keeps_unknown(self):
+        self.validate("SELECT (n < 3) IS NULL AS z FROM t", "select z:null n from t", read="duckdb")
+        self.validate(
+            "SELECT o FROM t WHERE (n < 3) = TRUE",
+            "select o from t where (not null n)&n<3",
+            read="duckdb",
+        )
+        self.validate(
+            "SELECT CAST(n < 3 AS INT) AS z FROM t",
+            "select z:?[null n;(`int${f:floor x+0.5;f-(x=f-0.5)&1=f mod 2} ((not null n)&n<3)) 0N;"
+            "`int${f:floor x+0.5;f-(x=f-0.5)&1=f mod 2} ((not null n)&n<3)] from t",
+            read="duckdb",
+        )
+        self.validate(
+            "SELECT COUNT(n < 3) AS z FROM t",
+            "select z:count i where not null n from t",
+            read="duckdb",
+        )
+
+    def test_null_condition_is_never_true(self):
+        self.validate(
+            "SELECT o FROM t WHERE CAST(NULL AS BOOLEAN)", "select o from t where 0b", read="duckdb"
+        )
+        self.validate(
+            "SELECT o FROM t WHERE NOT CAST(NULL AS BOOLEAN)",
+            "select o from t where 0b",
+            read="duckdb",
+        )
+
+    def test_in_a_column_is_row_by_row(self):
+        self.validate(
+            "SELECT o FROM t WHERE o IN (n, 3)",
+            "select o from t where ((not null o)&o=n)|(o=3)",
+            read="duckdb",
+        )
+
+    def test_typed_null_of_a_temporal_literal_is_enlisted(self):
+        self.validate(
+            "SELECT CASE WHEN o > 1 THEN DATE '2024-01-01' END AS z FROM t",
+            "select z:?[o>1;2024.01.01;(enlist 2024.01.01) 0N] from t",
+            read="duckdb",
+        )
+
+    def test_window_named_as_a_column_read_after(self):
+        self.validate(
+            "SELECT ROW_NUMBER() OVER (ORDER BY o) AS n, n + 1 AS m FROM t",
+            "select n:w0, m:n+1 from "
+            "(update w0:1+til count i from ({x iasc null x`o} (`o xasc t)))",
+            read="duckdb",
+        )
+
+    def test_group_by_constants_only(self):
+        self.validate(
+            "SELECT 'b' AS z FROM t GROUP BY 1",
+            "select distinct z:{(count x)#y}[i;`b] from t",
+            read="duckdb",
+        )
+
+    def test_refusal_inside_an_aggregate_of_a_constant_raises(self):
+        self.refuses("SELECT MAX(STRPOS(NULL, REVERSE(''))) AS a FROM t", "STRPOSITION")
+
+
+class TestSixthSweepReading(unittest.TestCase):
+    def read(self, q: str) -> str:
+        return sqlglot.parse_one(q, read="q").sql("duckdb")
+
+    def test_half_even_cast_of_a_float_literal_is_a_double(self):
+        self.assertEqual(
+            self.read(
+                "select z:{(count x)#y}[i;`long${f:floor x+0.5;f-(x=f-0.5)&1=f mod 2} 2.5] from t"
+            ),
+            "SELECT CAST(2.5e0 AS BIGINT) AS z FROM t",
+        )
+
+    def test_long_cast_rounds_half_away(self):
+        self.assertEqual(
+            self.read("select z:`long$x from t"), "SELECT CAST(ROUND(x) AS BIGINT) AS z FROM t"
+        )
+
+    def test_lower_like_an_upper_pattern_is_not_ilike(self):
+        self.assertEqual(
+            self.read('select from t where (lower g) like "A*"'),
+            "SELECT * FROM t WHERE LOWER(g) LIKE 'A%'",
+        )
+
+    def test_filtered_aggregate_of_no_q_word(self):
+        self.assertEqual(
+            self.read("select a:count ((g where o>1)) where not null ((g where o>1)) from t"),
+            "SELECT COUNT(g) FILTER(WHERE o > 1) AS a FROM t",
+        )

@@ -617,6 +617,15 @@ def grouped(
     else:
         # Nothing computed per group: the distinct keys. select by g of a
         # table with no column but g raises 'rank.
+        from sqlglot_q.generator import constant
+
+        if all(isinstance(e, exp.Literal) or constant(e) for e in key_exprs):
+            # GROUP BY 'b' alone: a select of atoms is 'rank too, so each is
+            # spread over the rows first, as SELECT DISTINCT 'b' is.
+            by = ", ".join(
+                f"{gen.name(n) + ':' if n else ''}{{(count x)#y}}[i;{gen.sql(e)}]"
+                for n, e in zip(key_names, key_exprs, strict=True)
+            )
         inner = f"select distinct {by} from {src}{where}"
     if not reorder and condition is None:
         return inner, names

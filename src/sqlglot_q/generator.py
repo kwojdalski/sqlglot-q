@@ -163,6 +163,9 @@ ANY_FILL = "{$[0h=type x;{$[0=count x;y;x]}'[x;y];y^x]}"
 # A window's one value per partition, over its rows: update spreads an atom,
 # but one string is a list of characters.
 TEXT_SPREAD = "{$[10h=type y;(count x)#enlist y;y]}"
+# A constant over the rows: an aggregate's argument, a select's column.
+SPREAD = "{(count x)#y}"
+SPREAD_ENLIST = "{(count x)#enlist y}"
 COUNT_ROWS = (
     "{n:{$[0h=type x;0=count each x;null x]};count distinct (flip x) where not max n each x}"
 )
@@ -421,7 +424,7 @@ UNLIFTED = (
 def computed(node: exp.Expr) -> bool:
     """Whether node holds q text a stage computed (a window's QText): a value
     per row, though it has no column under it."""
-    return any(type(n).__name__ == "QText" for n in node.walk())
+    return any(type(n).__name__ in ("QText", "Spread") for n in node.walk())
 
 
 def constant(node: exp.Expr) -> bool:
@@ -457,8 +460,8 @@ def atomic(node: exp.Expr) -> bool:
         return False
     if isinstance(node, exp.Interval):
         return True  # a timespan literal
-    if type(node).__name__ == "QText":
-        return True  # q_qtext parenthesises it itself
+    if type(node).__name__ in ("QText", "Spread"):
+        return True  # q_qtext parenthesises it itself; spread_sql too
     if isinstance(node, exp.Cast) and is_text(node.this) and node.to.this in TEMPORAL:
         return True  # DATE '...' is a q date literal
     # A subquery prints parenthesised already (q_subquery).
@@ -482,6 +485,30 @@ def atomic(node: exp.Expr) -> bool:
 class QText(exp.Expression):
     """q text standing in a tree the generator prints: a window stage's
     value (windows.py). Printed by TRANSFORMS[QText]."""
+
+    arg_types = {"this": True}
+
+
+# Aggregates that skip NULL, so FILTER (WHERE c) is the same as a CASE.
+NULL_SKIPPING = (
+    exp.Count,
+    exp.Sum,
+    exp.Avg,
+    exp.Min,
+    exp.Max,
+    exp.Median,
+    exp.Stddev,
+    exp.StddevPop,
+    exp.StddevSamp,
+    exp.Variance,
+    exp.VariancePop,
+    exp.GroupConcat,
+)
+
+
+class Spread(exp.Expression):
+    """A value the same on every row, spread over the group's rows so an
+    aggregate reads it once per row: {(count x)#y}[i;v]."""
 
     arg_types = {"this": True}
 
@@ -598,7 +625,141 @@ class QGenerator(Generator):
 
         # The tree's grouping in one spelling, so the q written for (a > 2)
         # and for a > 2 is the same text, as it is the same query.
-        return canonical(super().preprocess(expression))
+        from sqlglot_q.truth import null_condition, three_valued, unknown_sides
+
+        def unknowns(node: exp.Expr) -> exp.Expr:
+            if isinstance(node, (exp.Like, exp.ILike, exp.StartsWith, exp.EndsWith)) and (
+                null_condition(node.this) or isinstance(node.this, exp.Null)
+            ):
+                # NULL LIKE 'a%' is NULL: q's like of a long null is 'type.
+                return exp.Cast(this=exp.Null(), to=exp.DataType.build("BOOLEAN"))
+            if isinstance(node, exp.Coalesce):
+                # COALESCE(NULL, x) is x: a NULL argument never decides it.
+                args = [node.this, *node.expressions]
+                kept = [a for a in args if not (isinstance(a, exp.Null) or null_cast(a))]
+                if kept and len(kept) < len(args):
+                    if len(kept) == 1:
+                        return kept[0].copy()
+                    return exp.Coalesce(
+                        this=kept[0].copy(), expressions=[a.copy() for a in kept[1:]]
+                    )
+            if (
+                isinstance(node, exp.In)
+                and node.args.get("query") is None
+                and not node.args.get("unnest")
+                and not isinstance(node.this, exp.Tuple)
+                and any(
+                    not (isinstance(v, exp.Literal) or atomic_literal(v) or constant(v))
+                    for v in node.expressions
+                )
+            ):
+                # x IN (n, 3), a column in the list: q's in looks for each x
+                # among the list's items, and n is a whole column there. SQL
+                # defines it as x = n OR x = 3, nulls and all.
+                tests = [
+                    exp.EQ(this=node.this.copy(), expression=v.copy()) for v in node.expressions
+                ]
+                return exp.Paren(this=exp.or_(*tests, copy=False)) if len(tests) > 1 else tests[0]
+            if (
+                isinstance(node, exp.Count)
+                and three_valued(node.this)
+                and not isinstance(node.parent, (exp.Filter, exp.Window))
+            ):
+                # COUNT(n < 3) counts the rows where it is not unknown; q's
+                # boolean n<3 is never null, so count would take them all.
+                sides = unknown_sides(node.this)
+                if sides:
+                    known = exp.and_(
+                        *[
+                            exp.Not(this=exp.Is(this=x.copy(), expression=exp.Null()))
+                            for x in sides
+                        ],
+                        copy=False,
+                    )
+                else:
+                    known = exp.Not(this=exp.Is(this=node.this.copy(), expression=exp.Null()))
+                return exp.Filter(this=exp.Count(this=exp.Star()), expression=exp.Where(this=known))
+            # (a < b) IS NULL: unknown exactly where a or b is null. Written
+            # as SQL before canonical, so it is parenthesised as the reader's.
+            if isinstance(node, exp.Is) and isinstance(node.expression, exp.Null):
+                sides = unknown_sides(node.this)
+                if sides:
+                    tests = [exp.Is(this=s.copy(), expression=exp.Null()) for s in sides]
+                    return exp.or_(*tests, copy=False) if len(tests) > 1 else tests[0]
+                if three_valued(node.this):
+                    # (p AND q) IS NULL: neither true nor false.
+                    known = exp.or_(
+                        exp.Is(this=node.this.copy(), expression=exp.true()),
+                        exp.Is(this=node.this.copy(), expression=exp.false()),
+                        copy=False,
+                    )
+                    return exp.Not(this=exp.Paren(this=known))
+            return node
+
+        tree = super().preprocess(expression).transform(unknowns, copy=False)
+        return self.spread_constants(canonical(tree))
+
+    def spread_constants(self, tree: exp.Expr) -> exp.Expr:
+        """An aggregate over a value the same on every row (COUNT(1),
+        SUM(2), MEDIAN(2.5)) reads that value once per row in SQL. q's would
+        read the atom once: sum 2 is 2, not 2 per row, and 2 where c indexes
+        an atom. So the value is spread over the group's rows first, as a
+        select spreads a constant: {(count x)#y}[i;2]. A constant FILTER
+        condition is spread the same way (o where 1b is the first row only)."""
+
+        def spread(value: exp.Expr) -> exp.Expr:
+            if isinstance(value, (exp.Star, QText, Spread)) or not (
+                isinstance(value, exp.Literal) or constant(value)
+            ):
+                return value
+            # Rendered when generated, not here: a refusal inside it is only
+            # reported from generate's own pass.
+            return Spread(this=value)
+
+        for node in list(tree.find_all(exp.Filter)):
+            agg = node.this
+            value = agg.this if isinstance(agg, exp.AggFunc) else None
+            if (
+                isinstance(agg, NULL_SKIPPING)
+                and isinstance(value, exp.Expr)
+                and not isinstance(value, (exp.Star, exp.Distinct))
+                and (isinstance(value, exp.Literal) or constant(value))
+                and isinstance(node.expression, exp.Where)
+                and not isinstance(node.parent, exp.Window)
+            ):
+                # COUNT(1) FILTER (WHERE c) is COUNT(CASE WHEN c THEN 1 END):
+                # the aggregate skips the NULL where c does not hold, and the
+                # value is no longer a constant to drop the filter from.
+                case = exp.Case(ifs=[exp.If(this=node.expression.this.copy(), true=value.copy())])
+                agg = agg.copy()
+                agg.set("this", case)
+                node.replace(agg)
+                if node is tree:
+                    tree = agg
+        for node in list(tree.find_all(exp.AggFunc)):
+            if isinstance(node, (exp.First, exp.AnyValue)) or isinstance(
+                node.parent, exp.WithinGroup
+            ):
+                # first v is the same over any rows; PERCENTILE_CONT(0.5)'s
+                # this is the fraction, its value in WITHIN GROUP.
+                continue
+            arg = node.this
+            if isinstance(arg, exp.Distinct):
+                arg.set("expressions", [spread(e) for e in arg.expressions])
+            elif isinstance(arg, exp.Expr):
+                node.set("this", spread(arg))
+        for node in list(tree.find_all(exp.Filter)):
+            where = node.expression
+            if isinstance(where, exp.Where) and isinstance(where.this, exp.Expr):
+                cond = where.this
+                if isinstance(cond, (exp.Boolean, exp.Null)) or constant(cond):
+                    spread_cond = spread(cond)
+                    if isinstance(spread_cond, Spread):
+                        # Spread as the condition it is: NOT CAST(NULL AS
+                        # BOOLEAN) is never true, where q's not 0b is.
+                        spread_cond.meta["condition"] = True
+                    where.set("this", spread_cond)
+        return tree
 
     # Dispatch -------------------------------------------------------------
 
@@ -776,6 +937,11 @@ class QGenerator(Generator):
         null, other = null_side(node)
         if null is not None:
             return self.sql(exp.Is(this=other.copy(), expression=exp.Null()))
+        from sqlglot_q.truth import same_truth
+
+        same = same_truth(self, node.this, node.expression)
+        if same is not None:
+            return same  # (n < 3) IS NOT DISTINCT FROM TRUE: an unknown is not TRUE
         # q's = is already null-safe: 0N=0N is true, 0N=1 false.
         return self.sql(exp.EQ(this=node.this.copy(), expression=node.expression.copy()))
 
@@ -783,6 +949,11 @@ class QGenerator(Generator):
         null, other = null_side(node)
         if null is not None:
             return self.sql(exp.Not(this=exp.Is(this=other.copy(), expression=exp.Null())))
+        from sqlglot_q.truth import same_truth
+
+        same = same_truth(self, node.this, node.expression)
+        if same is not None:
+            return f"not ({same})"
         return self.sql(exp.NEQ(this=node.this.copy(), expression=node.expression.copy()))
 
     def regexpreplace_sql(self, node: exp.RegexpReplace) -> str:
@@ -913,10 +1084,20 @@ class QGenerator(Generator):
         return f"{MOD}[{self.sql(node.this)};{self.sql(node.expression)}]"
 
     def not_sql(self, node: exp.Not) -> str:
+        decided_ = decided(node.this)
+        if decided_ is not None and isinstance(unparen(decided_[0]), exp.Connector):
+            # NOT ((p AND q) IS TRUE): the and parenthesised, as read back.
+            return f"not ({self.sql(node.this)})"
         return f"not {self.sql(node.this)}"
 
     def is_sql(self, node: exp.Is) -> str:
         if isinstance(node.expression, exp.Null):
+            from sqlglot_q.truth import three_valued, unknown
+
+            if three_valued(node.this):
+                # (n < 3) IS NULL: where the condition is unknown. q's
+                # boolean n<3 is never null, so null (n<3) is never true.
+                return unknown(self, node.this)
             return self.is_null(self.sql(node.this))
         if isinstance(node.expression, exp.Boolean):
             # c IS TRUE: where c is true, never unknown; IS FALSE where false.
@@ -1407,12 +1588,29 @@ class QGenerator(Generator):
                 # SQL's true/t/yes/1 (any case); q's "B"$ reads only t and 1.
                 return f"{TEXT_BOOL} {self.chars(node.this.this)}"
             return f'"{PARSE[TYPES[kind][0]]}"${self.chars(node.this.this)}'
+        if isinstance(node.this, exp.Null) and kind == exp.DataType.Type.BOOLEAN:
+            # q has no null boolean, and `boolean$0N is 1b: a long null is
+            # not zero. SQL's NULL is never true, so false is the closest.
+            return "0b"
         arg = self.operand(node.this)
         if kind in TEXT:
             return f"`${TEXT_OF} {arg}" if self.symbols else f"{TEXT_OF} {arg}"
         if kind not in TYPES:
             return self.refuse(f"CAST to {node.to.sql()} has no q type here")
         name = TYPES[kind][0]
+        from sqlglot_q.truth import three_valued
+
+        if name != "boolean" and three_valued(node.this):
+            # CAST(n < 3 AS INT) is NULL where n is: q's boolean n<3 is 1b
+            # there, so SUM(CAST(n < 3 AS INT)) would count it.
+            # Written as the CASE the reader reads it back as, so it settles.
+            p = node.this
+            known = exp.Coalesce(this=p.copy(), expressions=[exp.false()])
+            case = exp.Case(
+                ifs=[exp.If(this=exp.Is(this=p.copy(), expression=exp.Null()), true=exp.Null())],
+                default=exp.Cast(this=known, to=node.to.copy()),
+            )
+            return self.case_sql(case)
         literal = node.this.this if isinstance(node.this, exp.Neg) else node.this
         if name in INTEGERS and isinstance(literal, exp.Literal) and not literal.is_string:
             # 2.5 is a DECIMAL, which SQL casts rounding half away from
@@ -1556,7 +1754,13 @@ class QGenerator(Generator):
             # ?[...] does not mix a long null into a symbol column.
             if known is None:
                 return "0N"
-            if isinstance(known, (exp.Literal, exp.Boolean)) or atomic_literal(known):
+            if (
+                isinstance(known, (exp.Literal, exp.Boolean))
+                or atomic_literal(known)
+                or atomic_value(known)
+            ):
+                # 2024.01.01 0N would be a list of two dates, as 1 0N is
+                # of two longs: the literal enlisted, then indexed.
                 return f"(enlist {self.sql(known)}) 0N"
             if not self.symbols:
                 # A column of strings: "" on each row, where x 0N is one "".
@@ -1597,10 +1801,16 @@ class QGenerator(Generator):
         return f"null {text}" if self.symbols else f"{TEXT_NULL} {text}"
 
     def if_sql(self, node: exp.If) -> str:
+        # IF(c, a, b) is CASE WHEN c THEN a ELSE b END, and is written as it
+        # is: a NULL branch as a null of the other's type (a long null in a
+        # symbol column makes a mixed list), text picked row by row in string
+        # mode, and the same q text the reader reads back as CASE.
         otherwise = node.args.get("false")
-        if otherwise is None:
-            return self.refuse("IF without an else value has no q form")
-        return f"?[{self.condition(node.this)};{self.sql(node.args['true'])};{self.sql(otherwise)}]"
+        case = exp.Case(
+            ifs=[exp.If(this=node.this.copy(), true=node.args["true"].copy())],
+            default=otherwise.copy() if otherwise is not None else None,
+        )
+        return self.case_sql(case)
 
     def anonymous_sql(self, node: exp.Anonymous) -> str:
         name, args = node.name.upper(), node.expressions
@@ -2133,7 +2343,56 @@ def constraints(node: exp.Expr) -> list[exp.Expr]:
             ]
         if isinstance(inner, exp.Not):
             return constraints(inner.this)
+        known = decided(inner)
+        if known is not None:
+            # NOT ((p OR q) IS TRUE): p is not true and q is not true;
+            # NOT ((p AND q) IS FALSE): neither is false.
+            cond, value = known
+            parts = unparen(cond)
+            if isinstance(parts, exp.Or if value else exp.And):
+                return [
+                    *constraints(exp.Not(this=decide(parts.this, value))),
+                    *constraints(exp.Not(this=decide(parts.expression, value))),
+                ]
+        return [node]
+    known = decided(node)
+    if known is not None:
+        # p IS TRUE and COALESCE(p, FALSE) keep the rows p keeps; p IS FALSE
+        # those NOT p keeps: the same constraints, as the reader reads them.
+        cond, value = known
+        return constraints(cond.copy() if value else exp.Not(this=cond.copy()))
     return [node]
+
+
+def null_cast(node: exp.Expr) -> bool:
+    """CAST(NULL AS t): a NULL of a type."""
+    return isinstance(node, exp.Cast) and isinstance(node.this, exp.Null)
+
+
+def unparen(node: exp.Expr) -> exp.Expr:
+    while isinstance(node, exp.Paren):
+        node = node.this
+    return node
+
+
+def decided(node: exp.Expr) -> tuple[exp.Expr, bool] | None:
+    """p IS TRUE, p IS FALSE, COALESCE(p, FALSE): (p, True or False)."""
+    node = unparen(node)
+    if isinstance(node, exp.Is) and isinstance(node.expression, exp.Boolean):
+        return node.this, bool(node.expression.this)
+    if (
+        isinstance(node, exp.Coalesce)
+        and len(node.expressions) == 1
+        and isinstance(node.expressions[0], exp.Boolean)
+        and not node.expressions[0].this
+        and condition_like(node.this)
+    ):
+        return node.this, True
+    return None
+
+
+def decide(node: exp.Expr, value: bool) -> exp.Expr:
+    return exp.Is(this=exp.Paren(this=node.copy()), expression=exp.Boolean(this=value))
 
 
 def text_columns(node: exp.Case) -> list[exp.Expr]:
@@ -2233,6 +2492,8 @@ def condition_like(node: exp.Expr) -> bool:
     ):
         # COALESCE(a = b, FALSE): a condition with its unknown decided.
         return condition_like(node.this)
+    if null_cast(node) and node.to.this == exp.DataType.Type.BOOLEAN:
+        return True  # CAST(NULL AS BOOLEAN): an unknown condition, written 0b
     return isinstance(
         node,
         (
@@ -2388,8 +2649,17 @@ def null_of(self, node) -> str:
 
 from sqlglot_q.rewrites import NullOf  # noqa: E402
 
+
+def spread_sql(self, node) -> str:
+    # One string is a list of characters: enlist keeps it one value.
+    word = SPREAD if self.symbols else SPREAD_ENLIST
+    value = self.condition(node.this) if node.meta.get("condition") else self.sql(node.this)
+    return f"({word}[i;{value}])"
+
+
 QGenerator.TRANSFORMS = {
     QText: qtext,
+    Spread: spread_sql,
     NullOf: null_of,
     exp.Pi: lambda self, node: "3.141592653589793",
     # The local date and time: .z.d and .z.p are UTC's.

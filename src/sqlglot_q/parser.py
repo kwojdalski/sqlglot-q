@@ -425,7 +425,7 @@ class Statement:
                 self.fail("i is q's row index, and SQL's rows have no order to number")
         from sqlglot_q.qnulls import faithful
 
-        node = canonical(faithful(node.transform(literal)))
+        node = canonical(faithful(filtered_aggregates(node.transform(literal))))
         for found in node.find_all(exp.Intersect, exp.Except):
             if found.meta.get("q_bare"):
                 self.fail(
@@ -504,6 +504,9 @@ class Statement:
                 return TypedNull(this=left)
         if isinstance(left, exp.Column) and self.starts_term():
             # Juxtaposition: x where not null x indexes x.
+            return Index(this=left, expression=self.expr(stop))
+        if isinstance(left, exp.Paren) and tok.text == "where":
+            # (o+1) where not null (o+1): an expression indexed the same way.
             return Index(this=left, expression=self.expr(stop))
         self.fail(f"cannot apply {tok.text!r} here")
 
@@ -795,9 +798,19 @@ class Statement:
                 return exp.Literal.string(tok.value)
             self.i = save
         tok = self.peek()
-        if tok and tok.kind == "lambda" and tok.text == HALF_EVEN:
+        half_even = bool(tok and tok.kind == "lambda" and tok.text == HALF_EVEN)
+        if half_even:
             self.next()
         arg = self.expr(stop)
+        if half_even:
+            # `long${half even} 2.5 is 2: the cast of a DOUBLE. SQL's 2.5 is a
+            # DECIMAL, which CAST rounds half away from zero (3), so the
+            # literal is read as the double it is in q, 2.5e0.
+            lit = bare(arg)
+            lit = lit.this if isinstance(lit, exp.Neg) else lit
+            if isinstance(lit, exp.Literal) and not lit.is_string and "e" not in lit.this.lower():
+                if "." in lit.this:
+                    lit.set("this", f"{lit.this}e0")
         if type_name == "" and isinstance(arg, exp.Cast):
             return arg  # `$string x
         if (
@@ -822,6 +835,18 @@ class Statement:
             self.fail(f"no SQL type for `{type_name}")
         if type_name == "symbol":
             kind = exp.DataType.Type.VARCHAR
+        if (
+            not half_even
+            and type_name in ("short", "int", "long")
+            and not isinstance(
+                bare(arg).this if isinstance(bare(arg), exp.Neg) else bare(arg), exp.Literal
+            )
+            and not boolean(arg)
+        ):
+            # q's `long$x rounds a float half away from zero (2.5 to 3); SQL's
+            # CAST of a DOUBLE rounds half to even (2). ROUND is q's rounding,
+            # and leaves an integer as it is.
+            arg = exp.Round(this=arg)
         return exp.Cast(this=arg, to=exp.DataType(this=kind))
 
     def lambda_call(self, text: str, stop: set[str]) -> exp.Expr:
@@ -1665,7 +1690,13 @@ class Statement:
             if not isinstance(right, Chars):
                 self.fail("like takes a literal string pattern")
             pattern = sql_pattern(right.this)
-            if isinstance(left, exp.Paren) and isinstance(left.this, exp.Lower):
+            if (
+                isinstance(left, exp.Paren)
+                and isinstance(left.this, exp.Lower)
+                and pattern == pattern.lower()
+            ):
+                # (lower g) like "a*" is g ILIKE 'a%'; with an upper-case
+                # letter in the pattern it matches nothing ILIKE would.
                 test = exp.ILike(this=left.this.this, expression=exp.Literal.string(pattern))
             else:
                 test = exp.Like(this=left, expression=exp.Literal.string(pattern))
@@ -2153,6 +2184,36 @@ def number(text: str) -> exp.Expr:
         raise ParseError(f"q: no SQL literal for {text}")
     lit = exp.Literal.number(body)
     return exp.Neg(this=lit) if negative else lit
+
+
+def filtered_aggregates(node: exp.Expr) -> exp.Expr:
+    """count (g where c) where not null (g where c), med (x where c) ...: the
+    generator's AGG(...) FILTER (WHERE c) for an aggregate with no q word of
+    its own, each of its columns kept to the rows where c holds."""
+    for agg in list(node.find_all(exp.AggFunc)):
+        if agg.find_ancestor(exp.AggFunc) is not None:
+            continue
+        kept = [
+            i
+            for i in agg.find_all(Index)
+            if isinstance(i.expression, Where_) and isinstance(bare(i.this), exp.Column)
+        ]
+        if not kept:
+            continue
+        cond = kept[0].expression.this
+        if any(i.expression.this != cond for i in kept):
+            continue
+        # Every column of the aggregate kept to those rows, and no other.
+        inside = {id(c) for i in kept for c in i.find_all(exp.Column)}
+        if any(id(c) not in inside for c in agg.find_all(exp.Column)):
+            continue
+        for i in kept:
+            i.replace(bare(i.this).copy())
+        filtered = exp.Filter(this=agg.copy(), expression=exp.Where(this=cond.copy()))
+        if agg is node:
+            return filtered
+        agg.replace(filtered)
+    return node
 
 
 def non_null(node: exp.Expr) -> bool:
@@ -2879,7 +2940,17 @@ def guard_of(left: exp.Expr, right: exp.Expr) -> bool:
     if not (isinstance(left, exp.Not) and isinstance(left.this, exp.Is)):
         return False
     subject = bare(left.this.this)
-    return any(subject == o for o in operands(right))
+    if any(subject == o for o in operands(right)):
+        return True
+    # (not null lower g)&not (lower g) like "a*": the like is read as g ILIKE,
+    # and lower g is null exactly where g is.
+    for o in operands(right):
+        o = bare(o)
+        if isinstance(subject, (exp.Lower, exp.Upper)) and bare(subject.this) == o:
+            return True
+        if isinstance(o, (exp.Lower, exp.Upper)) and bare(o.this) == subject:
+            return True  # (not null g)&(upper g)<`b: the generator's guard
+    return False
 
 
 def without_null_keys(node: exp.Expr, keys: list[str]) -> exp.Expr:

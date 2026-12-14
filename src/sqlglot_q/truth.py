@@ -60,6 +60,10 @@ def nullable(node: exp.Expr) -> bool:
 def guarded(gen: QGenerator, sides: list[exp.Expr], text: str) -> str:
     seen, guards = [], []
     for side in sides:
+        while isinstance(side, (exp.Lower, exp.Upper)) and nullable(side.this):
+            # LOWER(g) is null exactly where g is: guarded as g, as the
+            # reader's g ILIKE is.
+            side = side.this
         if nullable(side) and side not in seen:
             seen.append(side)
             guards.append(f"(not {gen.is_null(gen.operand(side))})")
@@ -80,12 +84,27 @@ def comparison_guards(node: exp.Expr) -> list[exp.Expr]:
     return [a] if nullable(a) and nullable(b) else []
 
 
+def null_condition(node: exp.Expr) -> bool:
+    """NULL or CAST(NULL AS BOOLEAN): a condition that is always unknown."""
+    if isinstance(node, exp.Cast) and node.to.this == exp.DataType.Type.BOOLEAN:
+        node = node.this
+    return isinstance(node, exp.Null)
+
+
 def holds(gen: QGenerator, node: exp.Expr) -> str:
     """q true exactly where the SQL condition is true."""
     if isinstance(node, exp.Paren):
         return holds(gen, node.this)
+    if null_condition(node):
+        return "0b"  # unknown: neither kept nor, under NOT, kept either
     if isinstance(node, (exp.NullSafeEQ, exp.NullSafeNEQ)):
         return gen.sql(node)  # q's = and <> are null-safe already
+    if isinstance(node, (exp.EQ, exp.NEQ)) and (
+        three_valued(node.this) or three_valued(node.expression)
+    ):
+        # (n < 3) = TRUE: unknown where n is null, so not kept; q's n<3 is 1b.
+        same = same_truth(gen, node.this, node.expression)
+        return same if isinstance(node, exp.EQ) else differ(gen, node.this, node.expression)
     if isinstance(node, tuple(NEGATED)):
         return guarded(gen, comparison_guards(node), gen.sql(node))
     if isinstance(node, exp.Not):
@@ -135,10 +154,93 @@ def holds(gen: QGenerator, node: exp.Expr) -> str:
     return gen.sql(node)
 
 
+def three_valued(node: exp.Expr) -> bool:
+    """A condition SQL can find unknown, where q's boolean says true or false:
+    a comparison or test over a value that can be null, or a connective or
+    NOT of one. IS, IS DISTINCT FROM, EXISTS and literals are never unknown."""
+    from sqlglot_q.generator import condition_like
+
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if not condition_like(node) or isinstance(
+        node, (exp.Boolean, exp.Is, exp.NullSafeEQ, exp.NullSafeNEQ, exp.Exists, exp.Coalesce)
+    ):
+        return False  # COALESCE(p, FALSE) has its unknown decided
+    if isinstance(node, exp.Not):
+        return three_valued(node.this)
+    if isinstance(node, exp.Connector):
+        return three_valued(node.this) or three_valued(node.expression)
+    return any(nullable(v) for v in node.iter_expressions() if not isinstance(v, exp.Boolean))
+
+
+def unknown_sides(node: exp.Expr) -> list[exp.Expr] | None:
+    """The values whose null makes a comparison (or NOT of one) unknown;
+    None for anything else."""
+    while isinstance(node, (exp.Paren, exp.Not)):
+        node = node.this
+    if type(node) not in NEGATED or not three_valued(node):
+        return None
+    return [s for s in (node.this, node.expression) if nullable(s)]
+
+
+def unknown(gen: QGenerator, node: exp.Expr) -> str:
+    """q true exactly where the SQL condition is unknown (NULL)."""
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if not three_valued(node):
+        return "0b"
+    if isinstance(node, exp.Not):
+        return unknown(gen, node.this)
+    if type(node) in NEGATED:
+        # A comparison is unknown exactly where a side is null.
+        tests = [gen.is_null(gen.operand(s)) for s in (node.this, node.expression) if nullable(s)]
+        return tests[0] if len(tests) == 1 else "|".join(f"({t})" for t in tests)
+    return f"not (({holds(gen, node)})|({fails(gen, node)}))"
+
+
+def same_truth(gen: QGenerator, a: exp.Expr, b: exp.Expr) -> str | None:
+    """a IS NOT DISTINCT FROM b where a side is a condition SQL can find
+    unknown: q's = of its two-valued boolean would call an unknown true or
+    false. Against TRUE or FALSE it is where a holds or fails; otherwise both
+    hold, both fail, or both are unknown. None when neither side is one."""
+    if three_valued(b) and not three_valued(a):
+        a, b = b, a
+    if not three_valued(a):
+        return None
+    if isinstance(b, exp.Boolean):
+        return holds(gen, a) if b.this else fails(gen, a)
+    if three_valued(b):
+        both = [
+            f"({holds(gen, a)})&({holds(gen, b)})",
+            f"({fails(gen, a)})&({fails(gen, b)})",
+            f"({unknown(gen, a)})&({unknown(gen, b)})",
+        ]
+        # Nested as the reader reads a|b|c (right to left), so it settles.
+        return f"({both[0]})|(({both[1]})|({both[2]}))"
+    # b a two-valued boolean (a q boolean column is never null).
+    value = gen.operand(b)
+    return f"(({holds(gen, a)})&{value})|(({fails(gen, a)})&not {value})"
+
+
+def differ(gen: QGenerator, a: exp.Expr, b: exp.Expr) -> str:
+    """a <> b definitely true, a side a condition SQL can find unknown: one
+    holds and the other fails."""
+    if three_valued(b) and not three_valued(a):
+        a, b = b, a
+    if isinstance(b, exp.Boolean):
+        return fails(gen, a) if b.this else holds(gen, a)
+    if three_valued(b):
+        return f"(({holds(gen, a)})&({fails(gen, b)}))|(({fails(gen, a)})&({holds(gen, b)}))"
+    value = gen.operand(b)
+    return f"(({holds(gen, a)})&not {value})|(({fails(gen, a)})&{value})"
+
+
 def fails(gen: QGenerator, node: exp.Expr) -> str:
     """q true exactly where the SQL condition is false (not unknown)."""
     if isinstance(node, exp.Paren):
         return fails(gen, node.this)
+    if null_condition(node):
+        return "0b"
     if isinstance(node, exp.NullSafeEQ):
         return gen.sql(exp.NullSafeNEQ(this=node.this.copy(), expression=node.expression.copy()))
     if isinstance(node, exp.NullSafeNEQ):
@@ -154,6 +256,22 @@ def fails(gen: QGenerator, node: exp.Expr) -> str:
         return f"({fails(gen, node.this)})&({fails(gen, node.expression)})"
     if isinstance(node, exp.Is):
         if isinstance(node.expression, exp.Boolean):
+            inner = node.this
+            while isinstance(inner, exp.Paren):
+                inner = inner.this
+            value = bool(node.expression.this)
+            if isinstance(inner, exp.And if value else exp.Or):
+                # (p AND q) IS NOT TRUE: p or q is not true. De Morgan, as
+                # the reader's NOT (COALESCE(p, FALSE) AND ...) is written.
+                sides = [
+                    exp.Not(
+                        this=exp.Is(
+                            this=exp.Paren(this=x.copy()), expression=node.expression.copy()
+                        )
+                    )
+                    for x in (inner.this, inner.expression)
+                ]
+                return holds(gen, exp.Or(this=sides[0], expression=sides[1]))
             return f"not ({gen.sql(node)})"  # c IS TRUE is never unknown
         return f"not {gen.sql(node)}"
     if isinstance(node, exp.In):
