@@ -568,6 +568,19 @@ class TestSixthSweep(Validator):
     def test_refusal_inside_an_aggregate_of_a_constant_raises(self):
         self.refuses("SELECT MAX(STRPOS(NULL, REVERSE(''))) AS a FROM t", "STRPOSITION")
 
+    def test_star_replace_is_update(self):
+        self.validate("SELECT * REPLACE (COALESCE(n, 0) AS n) FROM t", "update n:0^n from t")
+        self.validate(
+            "SELECT t.* REPLACE (n + 1 AS n) FROM t WHERE o > 1",
+            "update n:n+1 from (select from t where o>1)",
+        )
+        self.validate("SELECT t.* EXCLUDE (n) FROM t", "delete n from (select from t)")
+
+    def test_star_rename_and_duplicate_names_refused(self):
+        self.refuses("SELECT * RENAME (n AS m) FROM t", "RENAME")
+        self.refuses("SELECT * EXCLUDE (o) REPLACE (1 AS n) FROM t", "EXCLUDE")
+        self.refuses("SELECT *, n + 1 AS n FROM t", "two columns named")
+
 
 class TestSixthSweepReading(unittest.TestCase):
     def read(self, q: str) -> str:
@@ -731,4 +744,32 @@ class TestSixthSweepReading(unittest.TestCase):
         self.assertEqual(
             self.read("select a:count ((g where o>1)) where not null ((g where o>1)) from t"),
             "SELECT COUNT(g) FILTER(WHERE o > 1) AS a FROM t",
+        )
+
+    def test_update_of_a_column_it_reads_replaces_it(self):
+        self.assertEqual(
+            self.read("update n:0^n from t"), "SELECT * REPLACE (COALESCE(n, 0) AS n) FROM t"
+        )
+        self.assertEqual(self.read("update z:o+1 from t"), "SELECT *, o + 1 AS z FROM t")
+
+    def test_like_with_a_class_of_characters_refused(self):
+        for q in ('select from t where s like "*[ab]*"', 'select from t where s like "[^a]*"'):
+            with self.assertRaises(sqlglot.errors.ParseError):
+                self.read(q)
+        self.assertEqual(
+            self.read('select from t where s like "a[*]*"'), "SELECT * FROM t WHERE s LIKE 'a*%'"
+        )
+
+    def test_within_a_bound_that_can_be_null(self):
+        self.assertEqual(
+            self.read("select from t where n within (0N;5)"),
+            "SELECT * FROM t WHERE (n <= 5) OR (n IS NULL)",
+        )
+        self.assertEqual(
+            self.read("select from t where n within (o;5)"),
+            "SELECT * FROM t WHERE ((o <= n) OR (o IS NULL)) AND ((n <= 5) OR (n IS NULL))",
+        )
+        self.assertEqual(
+            self.read("select from t where n within 1 5"),
+            "SELECT * FROM t WHERE n BETWEEN 1 AND 5",
         )

@@ -512,7 +512,7 @@ def table_star(expression: exp.Expr) -> exp.Expr:
     expression.set(
         "expressions",
         [
-            exp.Star()
+            i.this.copy()
             if isinstance(i, exp.Column) and isinstance(i.this, exp.Star) and i.table == name
             else i
             for i in expression.expressions

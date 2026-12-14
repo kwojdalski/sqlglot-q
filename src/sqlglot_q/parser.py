@@ -1748,11 +1748,23 @@ class Statement:
             if not isinstance(right, Rows) or len(right.args["items"]) != 2:
                 self.fail("within takes two bounds")
             low, high = right.args["items"]
+            if any(b.find(exp.Column, exp.Null, exp.Subquery, exp.Select) for b in (low, high)):
+                # A bound that can be null: q's null is below every value, so
+                # x within (0N;5) is x<=5, nulls too. It is two comparisons, read
+                # with q's nulls like any other (qnulls.faithful), unless the
+                # generator guarded it.
+                node = exp.Between(this=left, low=low, high=high)
+                node.meta["q_within"] = True
+                return node
             return exp.Between(this=left, low=low, high=high)
         if op == "like":
             if not isinstance(right, Chars):
                 self.fail("like takes a literal string pattern")
             pattern = sql_pattern(right.this)
+            if pattern is None:
+                # [ab], [^a], [a-z]: a class of characters, which LIKE has no
+                # spelling for.
+                self.fail("like with a class of characters ([ab]) has no SQL form")
             if (
                 isinstance(left, exp.Paren)
                 and isinstance(left.this, exp.Lower)
@@ -2330,14 +2342,17 @@ def conjunction(items: list[exp.Expr]) -> exp.Expr:
     return node
 
 
-def sql_pattern(q: str) -> str:
+def sql_pattern(q: str) -> str | None:
     """A q like pattern as SQL's; a % or _ that q matches as itself, and so
-    a backslash, is escaped with a backslash (read with ESCAPE '\\')."""
+    a backslash, is escaped with a backslash (read with ESCAPE '\\'). None
+    when a bracket is a class of more than one character."""
     literal = any(ch in "%_" for ch in q)
     out, i = [], 0
     while i < len(q):
         ch = q[i]
-        if ch == "[" and i + 2 < len(q) and q[i + 2] == "]":
+        if ch == "[":
+            if not (i + 2 < len(q) and q[i + 2] == "]" and q[i + 1] != "^"):
+                return None
             ch = q[i + 1]
             i += 3
         else:

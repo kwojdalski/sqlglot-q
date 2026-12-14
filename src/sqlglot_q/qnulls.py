@@ -83,6 +83,29 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
     if isinstance(node, exp.EQ) and node.meta.get("match") and not node.meta.get("guarded"):
         # w~'v of strings: the empty string, q's null one, matches itself.
         return exp.NullSafeEQ(this=node.this, expression=node.expression)
+    if isinstance(node, exp.Between) and node.meta.get("q_within") and not node.meta.get("guarded"):
+        # x within (lo;hi) with a bound that can be null: lo<=x and x<=hi, each
+        # with q's null below every value, as a value too.
+        sides = []
+        for test in (
+            exp.LTE(this=node.args["low"], expression=node.this),
+            exp.LTE(this=node.this.copy(), expression=node.args["high"]),
+        ):
+            test = null_comparison(test)  # a bound of 0N: TRUE, or x IS NULL
+            if isinstance(test, exp.Boolean):
+                if not test.this:
+                    return exp.false()
+                continue
+            if not isinstance(test, exp.LTE):
+                sides.append(test)
+                continue
+            operands(test)
+            sides.append(
+                both_nullable(test, filter) if null_result(test) is None else faithful(test, filter)
+            )
+        if not sides:
+            return exp.true()
+        return exp.and_(*(exp.Paren(this=s) for s in sides))
     if node.meta.get("guarded"):
         # The generator's guard: SQL's own comparison where SQL keeps rows on
         # it; as a value (and under NOT), false on a null, not unknown.

@@ -363,6 +363,26 @@ def query(gen: QGenerator, node: exp.Select) -> str:
     items = list(node.expressions)
     if not node.args.get("from_"):
         return no_from(gen, items)
+    for item in items:
+        if isinstance(item, exp.Star) and (item.args.get("rename") or item.args.get("ilike")):
+            # (* RENAME and * ILIKE pick and rename columns by a schema q's
+            # text does not have here.)
+            return gen.refuse("SELECT * RENAME or * ILIKE has no q translation")
+    if items and isinstance(items[0], exp.Star) and items[0].args.get("replace"):
+        # SELECT * REPLACE (e AS a): q's update a:e, which replaces a where
+        # it stands, as REPLACE does; its values read t's columns, as SQL's do.
+        if items[0].args.get("except_"):
+            return gen.refuse("SELECT * REPLACE with EXCLUDE has no q translation")
+        replaced = [i.copy() for i in items[0].args["replace"]]
+        if {i.alias for i in replaced} & {i.alias_or_name for i in items[1:]}:
+            return gen.refuse("SELECT * REPLACE (e AS a), a: a column named twice")
+        items = [exp.Star(), *replaced, *items[1:]]
+    elif items and isinstance(items[0], exp.Star) and len(items) > 1:
+        # SELECT *, e AS a where the query reads a column a: SQL returns two
+        # columns named a, q's update one.
+        read = {c.name for c in node.find_all(exp.Column)}
+        if any(isinstance(i, exp.Alias) and i.alias in read for i in items[1:]):
+            return gen.refuse("SELECT *, e AS a, where a is a column already: two columns named a")
     src = source(gen, node)
     where = gen.where(node.args.get("where"))
     group = node.args.get("group")

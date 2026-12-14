@@ -40,7 +40,13 @@ def window_stage(parser, items, keys, source) -> exp.Expr:
     ):
         # (An aggregate in it is a window over the whole table, read below.)
         # update a:e from t: SELECT *, e AS a, the generator's columns beside *.
-        return star_select(parser, [exp.Star(), *items], source)
+        # A name the values read is a column already there, which update
+        # replaces where it stands: SELECT * REPLACE (e AS a).
+        read = {c.name for i in items for c in i.this.find_all(exp.Column)}
+        replaced = [i for i in items if i.alias in read]
+        added = [i for i in items if i.alias not in read]
+        star = exp.Star(replace=replaced) if replaced else exp.Star()
+        return star_select(parser, [star, *added], source)
     if len(items) != 1 or not isinstance(items[0], exp.Alias):
         parser.fail("update of a table value is read as one window, name:value")
     name, value = items[0].alias, items[0].this

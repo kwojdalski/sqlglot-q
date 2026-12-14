@@ -113,6 +113,10 @@ QUERIES = [
     # * over QUALIFY's and DISTINCT ON's subquery: not the window column.
     "SELECT * FROM t QUALIFY o = MAX(o) OVER (PARTITION BY g)",
     "SELECT DISTINCT ON (g) * FROM t ORDER BY g, o",
+    # * REPLACE is q's update, which replaces the column where it stands.
+    "SELECT * REPLACE (COALESCE(n, 0) AS n) FROM t",
+    "SELECT t.* REPLACE (n * 2 AS n, o + 1 AS o) FROM t WHERE x > 0",
+    "SELECT t.* EXCLUDE (n) FROM t",
 ]
 
 ONE_WAY: set[str] = set()
@@ -169,6 +173,13 @@ READ_RUN = [
     "distinct (select g from t),(select g from u)",
     "select from t where o=(max;o) fby g",
     "select g, o from t where n>(avg;n) fby g",
+    # update of a column it reads replaces it; within a null bound.
+    "update n:0^n from t",
+    "select from t where n within (0N;5)",
+    "select from t where n within (o;5)",
+    "select from t where not n within (o;5)",
+    "select o, c:n within (o;5) from t",
+    'select from t where s like "a[_]*"',
 ]
 
 
