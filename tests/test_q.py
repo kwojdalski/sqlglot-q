@@ -624,7 +624,8 @@ class TestSixthSweepReading(unittest.TestCase):
                 "(0!select c:sum {$[all null x;x 0N;x]} o by g from t),"
                 "(select g:first 0#g, c:sum {$[all null x;x 0N;x]} o from t)"
             ),
-            "SELECT g, SUM(o) AS c FROM t GROUP BY g UNION ALL SELECT NULL AS g, SUM(o) AS c FROM t",
+            "SELECT g, SUM(o) AS c FROM t GROUP BY g"
+            " UNION ALL SELECT NULL AS g, SUM(o) AS c FROM t",
         )
 
     def test_sort_on_returned_columns(self):
