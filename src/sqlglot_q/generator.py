@@ -640,6 +640,8 @@ class QGenerator(Generator):
         from sqlglot_q.truth import null_condition, three_valued, unknown_sides
 
         def unknowns(node: exp.Expr) -> exp.Expr:
+            if isinstance(node, exp.Coalesce) and isinstance(unparen(node.this), exp.Boolean):
+                return unparen(node.this).copy()  # COALESCE(TRUE, ...) is TRUE
             if isinstance(node, (exp.Like, exp.ILike, exp.StartsWith, exp.EndsWith)) and (
                 null_condition(node.this) or isinstance(node.this, exp.Null)
             ):
@@ -712,7 +714,12 @@ class QGenerator(Generator):
                     return exp.Not(this=exp.Paren(this=known))
             return node
 
-        tree = super().preprocess(expression).transform(unknowns, copy=False)
+        tree = (
+            super()
+            .preprocess(expression)
+            .transform(unknowns, copy=False)
+            .transform(fold_not, copy=False)
+        )
         return self.spread_constants(canonical(tree))
 
     def spread_constants(self, tree: exp.Expr) -> exp.Expr:
@@ -2454,6 +2461,13 @@ def as_case(node: exp.Expr) -> exp.Case:
 def null_cast(node: exp.Expr) -> bool:
     """CAST(NULL AS t): a NULL of a type."""
     return isinstance(node, exp.Cast) and isinstance(node.this, exp.Null)
+
+
+def fold_not(node: exp.Expr) -> exp.Expr:
+    """NOT TRUE is FALSE: one spelling, as the reader reads it."""
+    if isinstance(node, exp.Not) and isinstance(unparen(node.this), exp.Boolean):
+        return exp.Boolean(this=not unparen(node.this).this)
+    return node
 
 
 def unparen(node: exp.Expr) -> exp.Expr:

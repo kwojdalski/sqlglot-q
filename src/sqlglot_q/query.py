@@ -676,7 +676,13 @@ def having_condition(
     cond = cond.copy()
 
     def swap(n: exp.Expr) -> exp.Expr:
-        if not isinstance(n, exp.AggFunc):
+        # SUM(o) FILTER (WHERE ...) is one aggregate: its filter runs over
+        # the group's rows, so the column holds the whole of it.
+        if isinstance(n, exp.AggFunc) and isinstance(n.parent, exp.Filter):
+            return n
+        if not isinstance(n, exp.AggFunc) and not (
+            isinstance(n, exp.Filter) and isinstance(n.this, exp.AggFunc)
+        ):
             return n
         if n.find_ancestor(exp.Subquery, exp.Select) is not None:
             return n  # a subquery's own aggregate, over its own rows

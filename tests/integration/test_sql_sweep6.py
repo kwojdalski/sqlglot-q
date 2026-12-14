@@ -104,6 +104,12 @@ QUERIES = [
     # null, so ^ would never fill it.
     "SELECT o, n, COALESCE(n > 2, o > 2) AS z FROM t",
     "SELECT o FROM t WHERE COALESCE(n > 2, x > 2, o > 1)",
+    # A HAVING aggregate's FILTER runs over the group's rows, inside the by.
+    "SELECT g, COUNT(*) AS c FROM t GROUP BY g HAVING SUM(o) FILTER (WHERE n > 1) > 1",
+    "SELECT g FROM t GROUP BY g HAVING COUNT(*) FILTER (WHERE x > 2) >= 1",
+    # NOT of a constant: one spelling both ways.
+    "SELECT x FROM t WHERE NOT (COALESCE(TRUE, FALSE))",
+    "SELECT d, (NOT (FALSE) AND TRUE) AS c FROM t",
 ]
 
 ONE_WAY: set[str] = set()

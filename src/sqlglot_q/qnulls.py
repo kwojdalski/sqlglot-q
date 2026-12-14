@@ -92,7 +92,15 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
             this=faithful(node.this, filter), expression=faithful(node.expression, filter)
         )
     if isinstance(node, exp.Not):
-        inner = faithful(node.this, filter=False)
+        inner = node.this
+        while isinstance(inner, exp.Paren):
+            inner = inner.this
+        if isinstance(inner, ORDERED) and null_result(inner) is None:
+            # not o>n keeps the rows q's o>n is false on, nulls and all.
+            operands(inner)
+            inner = both_nullable(inner, filter=False)
+        else:
+            inner = faithful(node.this, filter=False)
         if inner.meta.get("both_nullable"):
             # NOT (a or b) as the writer's where list has it: not a, not b.
             return exp.and_(
@@ -102,8 +110,10 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
     if isinstance(node, (*ORDERED, exp.EQ)):
         result = null_result(node)
         if result is None:
-            if isinstance(node, exp.EQ):
-                return node  # = of two nullable sides is read as IS NOT DISTINCT FROM
+            if isinstance(node, exp.EQ) or not filter:
+                # = of two nullable sides is read as IS NOT DISTINCT FROM; as
+                # a value, q's boolean is the select list's own convention.
+                return node
             return both_nullable(node, filter)
         if not result:
             return node if filter else exp.Coalesce(this=node, expressions=[exp.false()])

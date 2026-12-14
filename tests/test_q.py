@@ -449,6 +449,13 @@ class TestSixthSweep(Validator):
             'select z:{(count x)#y}[i;not "abc"~"abc"] from t',
         )
 
+    def test_having_aggregate_keeps_its_filter(self):
+        self.validate(
+            "SELECT g, COUNT(*) AS c FROM t GROUP BY g HAVING SUM(o) FILTER (WHERE n > 1) > 1",
+            "select g, c from (0!select c:count i, h0:sum {$[all null x;x 0N;x]} o where n>1"
+            " by g from t) where h0>1",
+        )
+
     def test_coalesce_of_an_unknown_condition(self):
         self.validate(
             "SELECT COALESCE(n > 2, o > 2) AS z FROM t", "select z:?[null n;o>2;n>2] from t"
