@@ -132,6 +132,15 @@ READ_RUN = [
     # n>3 under a cast is q's boolean, 0b on a null: four rows, not three.
     "select o from t where (`int$n>3)=0",
     "select o from t where (n>3)=0b",
+    # A null is q's smallest value: x>=0n always, 0n<x where x is not null.
+    "select o from t where 0n<x",
+    "select o from t where 0n>=x",
+    "select o from t where x>=0n",
+    "select o from t where 0N<>neg n",
+    # q's min is null where either side is.
+    "select c:o&n from t",
+    "select c:(o|1)&(7|n) from t",
+    "select c:0n^neg abs n from t",
 ]
 
 

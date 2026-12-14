@@ -424,16 +424,27 @@ class Statement:
                 self.fail("flip of columns is read only as a window's order keys")
             if column.name == "i" and not column.table:
                 self.fail("i is q's row index, and SQL's rows have no order to number")
-        from sqlglot_q.qnulls import faithful
+        from sqlglot_q.generator import condition_like
+        from sqlglot_q.qnulls import faithful, null_comparison
 
-        node = canonical(faithful(filtered_aggregates(node.transform(literal))))
+        for found in node.find_all(*ARITHMETIC):
+            operands = [found.this, found.args.get("expression")]
+            if any(
+                x is not None and condition_like(bare(x)) and bare(x).find(exp.Predicate)
+                for x in operands
+            ):
+                # 1+n>2 is 1 or 2 in q, a boolean being 0 or 1; SQL refuses
+                # arithmetic on a boolean.
+                self.fail("arithmetic on a boolean has no SQL form here")
+        node = node.transform(literal).transform(null_comparison)
+        node = canonical(faithful(filtered_aggregates(node)))
         for found in node.find_all(exp.Intersect, exp.Except):
             if found.meta.get("q_bare"):
                 self.fail(
                     f"{'inter' if isinstance(found, exp.Intersect) else 'except'} of two "
                     "tables keeps the first's copies; it is read under distinct"
                 )
-        node = node.transform(least_of_min)
+        node = canonical(node.transform(least_of_min))
         for agg in node.find_all(exp.AggFunc):
             inner = agg.this.find(exp.AggFunc) if isinstance(agg.this, exp.Expr) else None
             if inner is not None and inner.find_ancestor(
@@ -1656,6 +1667,14 @@ class Statement:
             inner = exp.Add(this=exp.Mod(this=left, expression=right), expression=right.copy())
             return exp.Mod(this=inner, expression=right.copy())
         if op == "^":
+            if isinstance(bare(left), exp.Null):
+                return right  # 0N^y: nothing to fill y's nulls with
+            from sqlglot_q.generator import condition_like
+
+            tests = [condition_like(bare(x)) and bare(x).find(exp.Predicate) for x in (left, right)]
+            if any(tests) and not all(tests):
+                # `a^`a=`b fills a boolean with a symbol: no SQL type holds both.
+                self.fail("^ of a condition and a value has no SQL form")
             # x^y is y with its nulls filled from x: COALESCE(y, x).
             items = right.expressions if isinstance(right, exp.Coalesce) else []
             first = right.this if isinstance(right, exp.Coalesce) else right
@@ -2071,7 +2090,9 @@ def least_of_min(node: exp.Expr) -> exp.Expr:
     )
     return exp.Case(
         ifs=[exp.If(this=either, true=exp.Null())],
-        default=exp.Least(this=a.copy(), expressions=[b.copy()]),
+        # ignore_nulls, as DuckDB's LEAST is: sqlglot would otherwise wrap it
+        # in a CASE of its own for the nulls this one already takes.
+        default=exp.Least(this=a.copy(), expressions=[b.copy()], ignore_nulls=True),
     )
 
 
@@ -2816,6 +2837,27 @@ def boolean(node: exp.Expr) -> bool:
     while isinstance(node, exp.Paren):
         node = node.this
     return isinstance(node, BOOLEAN)
+
+
+ARITHMETIC = (
+    exp.Add,
+    exp.Sub,
+    exp.Mul,
+    exp.Div,
+    exp.Mod,
+    exp.IntDiv,
+    exp.Pow,
+    exp.Neg,
+    exp.Abs,
+    exp.Floor,
+    exp.Ceil,
+    exp.Round,
+    exp.Sqrt,
+    exp.Exp,
+    exp.Ln,
+    exp.Upper,
+    exp.Lower,
+)
 
 
 def spread_value(value: exp.Expr) -> exp.Expr:

@@ -557,6 +557,30 @@ class TestSixthSweepReading(unittest.TestCase):
             "SELECT 'ab' AS k0, ARRAY_AGG(o) AS o FROM t GROUP BY 'ab'",
         )
 
+    def test_comparison_with_a_null_is_a_null_test(self):
+        self.assertEqual(self.read("select from t where 0n>=x"), "SELECT * FROM t WHERE x IS NULL")
+        self.assertEqual(
+            self.read("select from t where 0n<x"), "SELECT * FROM t WHERE NOT x IS NULL"
+        )
+        self.assertEqual(self.read("select from t where x>=0n"), "SELECT * FROM t WHERE TRUE")
+        self.assertEqual(
+            self.read("select from t where 0N<>neg n"), "SELECT * FROM t WHERE NOT (-n) IS NULL"
+        )
+
+    def test_min_is_one_case(self):
+        self.assertEqual(
+            self.read("select c:o&n from t"),
+            "SELECT CASE WHEN (o IS NULL) OR (n IS NULL) THEN NULL"
+            " ELSE LEAST(o, n) END AS c FROM t",
+        )
+
+    def test_fill_with_null_and_mixed_fill(self):
+        self.assertEqual(self.read("select c:0n^neg n from t"), "SELECT -n AS c FROM t")
+        with self.assertRaises(sqlglot.errors.ParseError):
+            self.read("select from t where `abc^`abc=`abc")
+        with self.assertRaises(sqlglot.errors.ParseError):
+            self.read("select c:1+n>2 from t")
+
     def test_string_match_unguarded_is_null_safe(self):
         self.assertEqual(
             self.read("select g from t where not (g~'s)"),

@@ -94,6 +94,43 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
 
 FILTERS = ("where", "having", "qualify")
 
+# x <op> 0N in q, a null being below every value (and equal to a null).
+AGAINST_NULL = {
+    exp.EQ: "null",
+    exp.NEQ: "not null",
+    exp.LT: False,
+    exp.LTE: "null",
+    exp.GT: "not null",
+    exp.GTE: True,
+}
+FLIPPED = {exp.LT: exp.GT, exp.GT: exp.LT, exp.LTE: exp.GTE, exp.GTE: exp.LTE}
+
+
+def null_comparison(node: exp.Expr) -> exp.Expr:
+    """x>0N and its kind: SQL's comparison with NULL is never true, q's is
+    the test of x for a null, or a constant."""
+    if isinstance(node, (exp.NullSafeEQ, exp.NullSafeNEQ)):
+        x, other = node.this, node.expression
+        if isinstance(x, exp.Null):
+            x, other = other, x
+        if not isinstance(other, exp.Null) or isinstance(x, exp.Null):
+            return node
+        test = exp.Is(this=x.copy(), expression=exp.Null())
+        return test if isinstance(node, exp.NullSafeEQ) else exp.Not(this=test)
+    if type(node) not in AGAINST_NULL:
+        return node
+    x, other = node.this, node.expression
+    kind = type(node)
+    if isinstance(x, exp.Null) and not isinstance(other, exp.Null):
+        x, other, kind = other, x, FLIPPED.get(kind, kind)
+    if not isinstance(other, exp.Null):
+        return node
+    result = AGAINST_NULL[kind]
+    if isinstance(result, bool):
+        return exp.Boolean(this=result)
+    test = exp.Is(this=x.copy(), expression=exp.Null())
+    return test if result == "null" else exp.Not(this=test)
+
 
 def operands(node: exp.Expr) -> None:
     """Read a comparison's sides as values, through a guard's NOT."""
