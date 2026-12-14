@@ -58,6 +58,9 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
         # Its operands are values, whatever the comparison is: CAST(n > 3
         # AS INT) = 0 compares q's boolean n>3, which is 0b on a null.
         operands(node)
+    if isinstance(node, exp.EQ) and node.meta.get("match") and not node.meta.get("guarded"):
+        # w~'v of strings: the empty string, q's null one, matches itself.
+        return exp.NullSafeEQ(this=node.this, expression=node.expression)
     if node.meta.get("guarded"):
         # The generator's guard: SQL's own comparison where SQL keeps rows on
         # it; as a value (and under NOT), false on a null, not unknown.

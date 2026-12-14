@@ -131,6 +131,13 @@ QUERIES = [
     # A constant key, one value a row: a string under by is a list of chars.
     "SELECT COUNT(*) AS c FROM s GROUP BY 'ab'",
     "SELECT w, COUNT(*) AS c FROM s GROUP BY 'ab', w",
+    # Two strings matched whole: ~\: would match each char of the left.
+    "SELECT a, 'abc' = 'abc' AS x, 'a' = 'abc' AS y, NOT 'a' = 'a' AS z FROM s",
+    # w~'v unguarded is IS NOT DISTINCT FROM: the null w row is kept.
+    "SELECT a FROM s WHERE w IS DISTINCT FROM v",
+    "SELECT a FROM s WHERE w IS NOT DISTINCT FROM 'abc'",
+    # A constant text value under the spread reads back as itself, not FIRST.
+    "SELECT a, NULLIF('x_y', 'it''s') AS x FROM s",
 ]
 
 

@@ -442,8 +442,14 @@ def lifted(node: exp.Expr) -> bool:
     first of the result."""
     if isinstance(node, UNLIFTED) or not isinstance(node, (exp.Func, exp.Binary, exp.Unary)):
         return False
-    if isinstance(node, (exp.Predicate, exp.Connector)) and not isinstance(node, exp.Like):
-        return False  # a comparison of atoms is an atom already
+    inner = node
+    while isinstance(inner, (exp.Not, exp.Paren)) or (
+        isinstance(inner, exp.Coalesce)
+        and all(isinstance(x, exp.Boolean) for x in inner.expressions)
+    ):
+        inner = inner.this  # COALESCE(p, FALSE) of a comparison too
+    if isinstance(inner, (exp.Predicate, exp.Connector)) and not isinstance(inner, exp.Like):
+        return False  # a comparison of atoms is an atom already, and NOT of one
     if node.find(exp.Column, exp.AggFunc, exp.Star, exp.Subquery, exp.Select, exp.Window):
         return False
     if computed(node):
@@ -899,6 +905,17 @@ class QGenerator(Generator):
             return self.refuse("a comparison with NULL is never true in SQL: write IS NULL")
         if not self.symbols and isinstance(node, (exp.EQ, exp.NEQ)):
             # = on strings compares char by char; ~ compares whole strings.
+            if (is_text(right) or is_text(left)) and not node.find(
+                exp.Column, exp.AggFunc, exp.Subquery, exp.Select, exp.Window, exp.Star
+            ):
+                # 'abc' = 'abc': two strings, one match; ~\: would match each
+                # char of the left with the right.
+                sides = [self.operand(x) for x in (left, right)]
+                # enlist "a" (a string of one char) in parentheses: q would
+                # read enlist "a"~"b" as enlist ("a"~"b").
+                sides = [x if x[0] in '"(' else f"({x})" for x in sides]
+                match = f"{sides[0]}~{sides[1]}"
+                return match if isinstance(node, exp.EQ) else f"not ({match})"
             if is_text(right) or is_text(left):
                 if is_text(left):
                     left, right = right, left

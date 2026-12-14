@@ -956,7 +956,7 @@ class Statement:
             self.expect(";")
             value = self.expr(set())
             self.expect("]")
-            return value
+            return spread_value(value)
         if text in ORDERED.values() and self.is_("["):
             # x in a key's order, an aggregate's ORDER BY.
             (desc, first) = next(k for k, v in ORDERED.items() if v == text)
@@ -1285,7 +1285,7 @@ class Statement:
         self.expect(";")
         value = self.expr(set())
         self.expect("]")
-        return value
+        return spread_value(value)
 
     def parenthesised(self) -> exp.Expr:
         if self.is_(")"):
@@ -1660,10 +1660,22 @@ class Statement:
             items = right.expressions if isinstance(right, exp.Coalesce) else []
             first = right.this if isinstance(right, exp.Coalesce) else right
             return exp.Coalesce(this=first, expressions=[*items, left])
+        if op == "~" and all(isinstance(bare(x), (Chars, Enlisted)) for x in (left, right)):
+            # "abc"~"abc": two strings, matched whole (and neither null).
+            sides = [
+                literal(bare(x).this if isinstance(bare(x), Enlisted) else bare(x))
+                for x in (left, right)
+            ]
+            if all(isinstance(x, exp.Literal) and x.is_string for x in sides):
+                return exp.EQ(this=sides[0], expression=sides[1])
         if op == "~\\:":
             return exp.EQ(this=left, expression=literal(right))
         if op == "~'":
-            return exp.EQ(this=left, expression=right)  # strings matched row by row
+            # Strings matched row by row: "" (a null) matches "", so unguarded
+            # it is IS NOT DISTINCT FROM (qnulls.faithful), guarded it is =.
+            match = exp.EQ(this=left, expression=right)
+            match.meta["match"] = True
+            return match
         if op == "in":
             while isinstance(right, exp.Paren) and isinstance(right.this, (Exec, exp.Paren)):
                 right = right.this  # in (exec x from ...): parenthesised in a where list
@@ -2804,6 +2816,20 @@ def boolean(node: exp.Expr) -> bool:
     while isinstance(node, exp.Paren):
         node = node.this
     return isinstance(node, BOOLEAN)
+
+
+def spread_value(value: exp.Expr) -> exp.Expr:
+    """The value a spread repeats over the rows."""
+    inner = bare(value)
+    if (
+        isinstance(inner, exp.First)
+        and not inner.this.find(exp.AggFunc, exp.Select)
+        and all(c.name == "i" for c in inner.find_all(exp.Column))
+    ):
+        # (first f enlist "ab"): the writer's constant text expression, one
+        # value, not the aggregate FIRST.
+        return inner.this
+    return value
 
 
 def bare(node: exp.Expr) -> exp.Expr:

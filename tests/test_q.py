@@ -438,6 +438,17 @@ class TestSixthSweep(Validator):
             "?[null 2;(?[null o;n;?[null n;o;o&n]]);(?[null o;n;?[null n;o;o&n]])&2]] from t",
         )
 
+    def test_two_constant_strings_match_whole(self):
+        string = "q, string_literals=string"
+        self.assertEqual(
+            sqlglot.transpile("SELECT 'a' = 'abc' AS z FROM t", write=string)[0],
+            'select z:{(count x)#y}[i;(enlist "a")~"abc"] from t',
+        )
+        self.assertEqual(
+            sqlglot.transpile("SELECT NOT 'abc' = 'abc' AS z FROM t", write=string)[0],
+            'select z:{(count x)#y}[i;not "abc"~"abc"] from t',
+        )
+
     def test_constant_group_key_is_spread(self):
         self.validate(
             "SELECT COUNT(*) AS c FROM t GROUP BY 'Ab', g",
@@ -544,6 +555,15 @@ class TestSixthSweepReading(unittest.TestCase):
         self.assertEqual(
             self.read('select o by k0:"ab" from t'),
             "SELECT 'ab' AS k0, ARRAY_AGG(o) AS o FROM t GROUP BY 'ab'",
+        )
+
+    def test_string_match_unguarded_is_null_safe(self):
+        self.assertEqual(
+            self.read("select g from t where not (g~'s)"),
+            "SELECT g FROM t WHERE NOT g IS NOT DISTINCT FROM s",
+        )
+        self.assertEqual(
+            self.read('select from t where (enlist "a")~"abc"'), "SELECT * FROM t WHERE 'a' = 'abc'"
         )
 
     def test_comparison_under_a_value_in_where_is_two_valued(self):
