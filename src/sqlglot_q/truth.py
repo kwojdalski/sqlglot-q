@@ -48,8 +48,8 @@ def escaped(node: exp.Escape) -> exp.Expr:
 
 def nullable(node: exp.Expr) -> bool:
     """Whether a value can be null: a literal cannot."""
-    while isinstance(node, exp.Paren):
-        node = node.this
+    while isinstance(node, (exp.Paren, exp.Lower, exp.Upper)):
+        node = node.this  # LOWER('Ab'), as x ILIKE is written, is no null
     if isinstance(node, (exp.Literal, exp.Boolean, exp.Interval)):
         return False
     if isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal):

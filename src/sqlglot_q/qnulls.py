@@ -158,6 +158,7 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
         and nullable(node.this)
         and nullable(node.args["low"])
         and not filter
+        and not node.meta.get("q_operand")
     ):
         # x within (lo;hi) with x and lo nullable: 0N within (0N;1) is 1b.
         # As a value, two nullable sides are the select list's convention.
@@ -171,8 +172,11 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
                     this=node, expression=exp.Is(this=node.this.copy(), expression=exp.Null())
                 )
             return exp.Coalesce(this=node, expressions=[exp.true()])
-    if isinstance(node, CONTAINS) and nullable(node.this):
-        # 0N in 1 2 and 0N within 1 3 are false in q, NULL in SQL
+    if isinstance(node, CONTAINS) and (
+        nullable(node.this) or (isinstance(node, exp.Between) and nullable(node.args["high"]))
+    ):
+        # 0N in 1 2 and 0N within 1 3 are false in q, NULL in SQL; so is
+        # 0 within (0;0N), a null being below every value.
         return node if filter else exp.Coalesce(this=node, expressions=[exp.false()])
     return walk(node)
 

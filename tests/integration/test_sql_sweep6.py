@@ -153,6 +153,14 @@ QUERIES = [
     "SELECT n, CASE n WHEN 1 THEN 2 ELSE CASE o WHEN 3 THEN 4 END END AS c FROM t",
     "SELECT n, NULLIF(NULLIF(n, 1), 2) AS c FROM t",
     "SELECT n FROM t WHERE (n) IS NULL OR NOT (n > 1 AND o < 2)",
+    # COUNT(DISTINCT) of a condition; NOT =; || of symbols; a nullable
+    # high bound; constant comparisons cast.
+    "SELECT COUNT(DISTINCT n > 1) AS a, COUNT(DISTINCT CAST(NULL AS BOOLEAN)) AS b FROM t",
+    "SELECT g, COUNT(DISTINCT x > 1) AS c FROM t GROUP BY g",
+    "SELECT n FROM t WHERE NOT x = n",
+    "SELECT g, s, g || s AS a, CONCAT(g, s) AS b FROM t",
+    "SELECT n, CAST(0 BETWEEN 0 AND n AS INT) AS c FROM t",
+    "SELECT n, CAST(UPPER('ab') <> 'x' AS INT) AS a, CAST('Ab' ILIKE 'A%' AS INT) AS b FROM t",
 ]
 
 ONE_WAY: set[str] = set()
@@ -175,6 +183,9 @@ def test_q_returns_what_duckdb_returns(answers, sql):
 
 # q read back: run in q and, as SQL, in DuckDB, the same rows.
 READ_RUN = [
+    # A nullable high bound, and a within cast under not in a filter.
+    "select c:`long$0 within (0;n) from t",
+    "select from t where not `long$x within (ceiling 1;n+7)",
     # q's `long$ rounds a float half away from zero: 2.5 is 3, as ROUND.
     "select z:`long$x+1 from t",
     "select z:`int$x*3 from t",

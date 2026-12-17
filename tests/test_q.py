@@ -446,7 +446,7 @@ class TestSixthSweep(Validator):
         )
         self.assertEqual(
             sqlglot.transpile("SELECT NOT 'abc' = 'abc' AS z FROM t", write=string)[0],
-            'select z:{(count x)#enlist y}[i;not "abc"~"abc"] from t',
+            'select z:{(count x)#enlist y}[i;not ("abc"~"abc")] from t',
         )
 
     def test_decimal_cast_is_refused(self):
@@ -1093,4 +1093,85 @@ class TestEighthSweepSettling(unittest.TestCase):
         self.assertEqual(
             self.settles("SELECT 'b' || CAST(-a AS VARCHAR) AS c FROM t2", w),
             "SELECT 'b' || CAST(-a AS VARCHAR) AS c FROM t2",
+        )
+
+
+class TestNinthSweep(unittest.TestCase):
+    def q(self, sql: str, write: str = "q") -> str:
+        return sqlglot.transpile(sql, write=write)[0]
+
+    def settles(self, sql: str, write: str = "q") -> str:
+        q1 = self.q(sql, write)
+        back = sqlglot.parse_one(q1, read=write).sql()
+        self.assertEqual(self.q(back, write), q1)
+        return back
+
+    def test_count_distinct_of_a_condition_skips_its_unknowns(self):
+        # q's n>1 is 0b on a null: counted as a distinct value it would be one.
+        self.assertEqual(
+            self.settles("SELECT COUNT(DISTINCT n > 1) AS c FROM t"),
+            "SELECT COUNT(DISTINCT CASE WHEN n IS NULL THEN NULL"
+            " ELSE CAST(COALESCE(n > 1, FALSE) AS INT) END) AS c FROM t",
+        )
+        self.assertEqual(
+            self.settles("SELECT COUNT(DISTINCT CAST(NULL AS BOOLEAN)) AS c FROM t"),
+            "SELECT COUNT(DISTINCT CAST(NULL AS INT)) AS c FROM t",
+        )
+
+    def test_not_of_equality_is_inequality(self):
+        self.assertEqual(self.q("SELECT NOT x = n AS c FROM t"), "select c:x<>n from t")
+        self.settles("SELECT NOT x = n AS c FROM t")
+        self.settles("SELECT NOT x <> n AS c FROM t")
+
+    def test_concatenation_settles_in_symbol_mode(self):
+        for sql in (
+            "SELECT g || s AS c FROM t",
+            "SELECT 'a' || g AS c FROM t",
+            "SELECT CONCAT(g, s) AS c FROM t",
+            "SELECT CONCAT(COALESCE(g, ''), n) AS c FROM t",
+            "SELECT * FROM t WHERE g || g = 'a'",
+        ):
+            self.settles(sql)
+
+    def test_string_inequality_of_constants_settles(self):
+        w = "q, string_literals=string"
+        self.assertEqual(
+            self.q("SELECT 'abc' <> 'abc' AS z FROM t", w),
+            'select z:{(count x)#enlist y}[i;not ("abc"~"abc")] from t',
+        )
+        self.settles("SELECT 'abc' <> 'abc' AS z FROM t", w)
+        self.settles("SELECT g <> 'a' AS z FROM t", w)
+
+    def test_within_with_a_nullable_high_bound_as_a_value(self):
+        read = lambda q: sqlglot.parse_one(q, read="q").sql()  # noqa: E731
+        # 0 within (0;0N) is 0b, where 0 BETWEEN 0 AND NULL is NULL.
+        self.assertEqual(
+            read("select c:`long$0 within (0;n) from t"),
+            "SELECT CAST(COALESCE(0 BETWEEN 0 AND n, FALSE) AS BIGINT) AS c FROM t",
+        )
+        self.assertEqual(
+            read("select from t where 0 within (0;n)"),
+            "SELECT * FROM t WHERE 0 BETWEEN 0 AND n",
+        )
+        self.settles("SELECT CAST(0 BETWEEN 0 AND n AS INT) AS c FROM t")
+
+    def test_cast_of_a_constant_comparison_is_lifted_whole(self):
+        self.settles("SELECT CAST(UPPER('ab') <> 'x' AS INT) AS c FROM t")
+        self.settles("SELECT CAST(REPLACE('it''s', 'Ab', 'b') <> 'x_y' AS INT) AS c FROM t")
+
+    def test_ilike_of_a_constant_is_never_unknown(self):
+        self.assertEqual(
+            self.settles("SELECT CAST('Ab' ILIKE 'A%' AS INT) AS c FROM t"),
+            "SELECT CAST('Ab' ILIKE 'a%' AS INT) AS c FROM t",
+        )
+
+    def test_cast_within_under_not_in_a_filter(self):
+        # not `long$x within ..: 0 on a null x, so not keeps the row; SQL's
+        # NOT CAST(NULL AS BIGINT) would not.
+        self.assertEqual(
+            sqlglot.parse_one(
+                "select from t where not `long$x within (ceiling 1;n+7)", read="q"
+            ).sql(),
+            "SELECT * FROM t WHERE NOT CAST(COALESCE(x BETWEEN CEIL(1) AND (n + 7), FALSE)"
+            " AS BIGINT)",
         )

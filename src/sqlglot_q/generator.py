@@ -731,6 +731,20 @@ class QGenerator(Generator):
                 else:
                     known = exp.Not(this=exp.Is(this=node.this.copy(), expression=exp.Null()))
                 return exp.Filter(this=exp.Count(this=exp.Star()), expression=exp.Where(this=known))
+            if (
+                isinstance(node, exp.Count)
+                and isinstance(node.this, exp.Distinct)
+                and len(node.this.expressions) == 1
+                and three_valued(unparen(node.this.expressions[0]))
+            ):
+                # COUNT(DISTINCT n > 1) skips the unknowns; q's boolean has
+                # none, so count distinct would count them as 0b. As an
+                # integer the unknown is 0N and is skipped.
+                value = exp.Cast(
+                    this=unparen(node.this.expressions[0]).copy(),
+                    to=exp.DataType.build("INT"),
+                )
+                return exp.Count(this=exp.Distinct(expressions=[value]))
             # (a < b) IS NULL: unknown exactly where a or b is null. Written
             # as SQL before canonical, so it is parenthesised as the reader's.
             if isinstance(node, exp.Is) and isinstance(node.expression, exp.Null):
@@ -1179,8 +1193,12 @@ class QGenerator(Generator):
 
     def not_sql(self, node: exp.Not) -> str:
         decided_ = decided(node.this)
-        if decided_ is not None and isinstance(unparen(decided_[0]), exp.Connector):
-            # NOT ((p AND q) IS TRUE): the and parenthesised, as read back.
+        if decided_ is not None and (
+            isinstance(unparen(decided_[0]), exp.Connector)
+            or (not self.symbols and type(unparen(decided_[0])) is exp.EQ)
+        ):
+            # NOT ((p AND q) IS TRUE): the and parenthesised, as read back;
+            # NOT COALESCE(w = 'abc', FALSE) as <> on strings is, not (w~..).
             return f"not ({self.sql(node.this)})"
         return f"not {self.sql(node.this)}"
 
@@ -1651,6 +1669,15 @@ class QGenerator(Generator):
     def text_part(self, part: exp.Expr) -> str:
         """A part of a concatenation as its text, which CONCAT and || cast it
         to; a string (and in symbol mode a symbol) is its own."""
+        while (
+            isinstance(unparen(part), exp.Coalesce)
+            and len(unparen(part).expressions) == 1
+            and is_text(unparen(part).expressions[0])
+            and unparen(part).expressions[0].name == ""
+        ):
+            # COALESCE(g, '') as a part is g: the part's text of a null is ""
+            # already (string 0N is ""), as the reader reads it back.
+            part = unparen(part).this
         if not self.symbols and isinstance(part, exp.Cast) and part.to.this in TEXT:
             # CAST(n AS VARCHAR) in a CONCAT is n made text, as the part's
             # own conversion makes it and the reader reads it back.
@@ -1755,7 +1782,8 @@ class QGenerator(Generator):
                 ifs=[exp.If(this=exp.Is(this=p.copy(), expression=exp.Null()), true=exp.Null())],
                 default=exp.Cast(this=known, to=node.to.copy()),
             )
-            return self.case_sql(case)
+            # Through sql, so a constant one is lifted whole as the CASE is.
+            return self.sql(case)
         literal = node.this.this if isinstance(node.this, exp.Neg) else node.this
         if name in INTEGERS and isinstance(literal, exp.Literal) and not literal.is_string:
             # 2.5 is a DECIMAL, which SQL casts rounding half away from
@@ -2601,6 +2629,11 @@ def fold_not(node: exp.Expr) -> exp.Expr:
         # NOT a IS NOT DISTINCT FROM b is a IS DISTINCT FROM b: q's <>.
         inner = unparen(node.this)
         kind = exp.NullSafeNEQ if isinstance(inner, exp.NullSafeEQ) else exp.NullSafeEQ
+        return kind(this=inner.this.copy(), expression=inner.expression.copy())
+    if isinstance(node, exp.Not) and type(unparen(node.this)) in (exp.EQ, exp.NEQ):
+        # NOT a = b is a <> b, unknown where it is, in SQL as in q's <>.
+        inner = unparen(node.this)
+        kind = exp.NEQ if isinstance(inner, exp.EQ) else exp.EQ
         return kind(this=inner.this.copy(), expression=inner.expression.copy())
     if isinstance(node, exp.Not) and unparen(node.this).args.get("negate"):
         inner = unparen(node.this).copy()  # NOT g NOT LIKE 'a%': g LIKE 'a%'
