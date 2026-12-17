@@ -871,3 +871,75 @@ class TestSixthSweepReading(unittest.TestCase):
             self.read("select z from (update z:0 xprev o from (`o xasc t))"),
             "SELECT LAG(o, 0) OVER (ORDER BY o ASC NULLS FIRST) AS z FROM t",
         )
+
+
+class TestEighthSweep(Validator):
+    def test_concat_with_a_constant_that_can_be_null(self):
+        # 'b' || NULLIF('a', s) is NULL where NULLIF is: guarded as a column.
+        q = sqlglot.transpile("SELECT g || NULLIF('a', s) AS c FROM t", write="q")[0]
+        self.assertTrue(q.startswith("select c:?[(null g)|(null ?[`a=s;(enlist `a) 0N;`a]);`;"))
+        self.refuses("SELECT NULLIF('a', 'a') || 'b' AS c FROM t", "constants that can be NULL")
+        string = "q, string_literals=string"
+        for sql in ["SELECT g || NULLIF('a', s) AS c FROM t", "SELECT LEFT(NULL, 2) || g FROM t"]:
+            q = sqlglot.transpile(sql, read="duckdb", write=string)[0]
+            back = sqlglot.parse_one(q, read=string).sql("duckdb")
+            self.assertIn("||", back)
+
+    def test_one_spelling_of_constant_conditions(self):
+        self.validate(
+            "SELECT 1 AS c FROM t WHERE '' ILIKE 'A%'",
+            'select c:{(count x)#y}[i;1] from t where (first (lower (enlist `)) like "a*")',
+        )
+        self.validate(
+            "SELECT 1 AS c FROM t WHERE NOT COALESCE(n IS NULL, FALSE)",
+            "select c:{(count x)#y}[i;1] from t where not null n",
+        )
+        self.validate("SELECT COALESCE(NULL, NULL, n) AS c FROM t", "select c:n from t")
+        self.validate(
+            "SELECT COALESCE(CAST(NULL AS BOOLEAN) OR n = 1, FALSE) AS c FROM t",
+            "select c:0b|(n=1) from t",
+        )
+        self.validate(
+            "SELECT SUM(o) FILTER (WHERE FALSE) AS a FROM t GROUP BY g",
+            "select a from (0!select a:sum {$[all null x;x 0N;x]} o where 0b by g from t)",
+        )
+        self.validate(
+            "SELECT CASE WHEN LOWER(NULL) LIKE 'a%' THEN 1 ELSE o END AS c FROM t",
+            "select c:?[0b;1;o] from t",
+        )
+        self.validate("SELECT n IS DISTINCT FROM NULL AS c FROM t", "select c:not null n from t")
+
+    def test_coalesce_false_of_a_test_q_finds_true_on_a_null(self):
+        # 0N within (0N;1), ` like "*" and 0N in (...;0N) are true in q.
+        self.validate(
+            "SELECT COALESCE(n BETWEEN o AND 1, FALSE) AS c FROM t",
+            "select c:(not null o)&(not null n)&n within (o;1) from t",
+        )
+        self.validate(
+            "SELECT COALESCE(s LIKE '%', FALSE) AS c FROM t",
+            'select c:(not null s)&s like enlist "*" from t',
+        )
+
+    def test_in_a_constant_that_can_be_null(self):
+        self.validate(
+            "SELECT 1 AS c FROM t WHERE n IN (NULLIF(1, 1), 2)",
+            "select c:{(count x)#y}[i;1] from t where"
+            " ((not null n)&n=(?[1=1;(enlist 1) 0N;1]))|(n=2)",
+        )
+
+
+class TestEighthSweepReading(unittest.TestCase):
+    def read(self, q: str) -> str:
+        return sqlglot.parse_one(q, read="q").sql("duckdb")
+
+    def test_in_constants_null_within_and_not_equal_null(self):
+        self.assertEqual(
+            self.read("select c:o in (abs -3;2) from t"),
+            "SELECT COALESCE(o IN (ABS(-3), 2), FALSE) AS c FROM t",
+        )
+        self.assertEqual(
+            self.read("select from t where 0N within (o;3)"), "SELECT * FROM t WHERE o IS NULL"
+        )
+        self.assertEqual(
+            self.read("select from t where n<>0N"), "SELECT * FROM t WHERE NOT n IS NULL"
+        )

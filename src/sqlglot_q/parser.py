@@ -109,6 +109,7 @@ from sqlglot_q.generator import (
     TYPES,
     UNIX_SCALES,
     UNIX_TIME,
+    maybe_null,
 )
 from sqlglot_q.temporal import CASTS as PART_CASTS
 from sqlglot_q.temporal import interval, span_nanoseconds
@@ -1745,6 +1746,7 @@ class Statement:
                 right = Rows(items=[right])  # sym in `a: a list of one
             if not isinstance(right, Rows) or not all(
                 isinstance(i, (exp.Literal, exp.Null, exp.Boolean, exp.Neg, Chars))
+                or not i.find(exp.Column, exp.AggFunc, exp.Select, exp.Subquery, Exec)
                 for i in right.args["items"]
             ):
                 # x in z tests against z's items; SQL's IN (z) against z.
@@ -3273,9 +3275,11 @@ def dpipe_of(cond, then, other):
             return None
     columns = []
     for p in other.expressions:
-        # A literal or a constant (UPPER('x')) is not guarded: never NULL.
+        # A literal or a constant (UPPER('x')) is not guarded, unless it
+        # can be NULL (LEFT(NULL, 2)), as the writer guards it.
         constant = not p.find(exp.Column, exp.AggFunc, exp.Select)
-        if not isinstance(p, exp.Literal) and not constant and p not in columns:
+        p = bare(p)
+        if not isinstance(p, exp.Literal) and (not constant or maybe_null(p)) and p not in columns:
             columns.append(p)
     if sorted(map(repr, guards)) != sorted(map(repr, columns)):
         return None

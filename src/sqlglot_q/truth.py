@@ -91,6 +91,12 @@ def null_condition(node: exp.Expr) -> bool:
     return isinstance(node, exp.Null)
 
 
+def par(text: str) -> str:
+    """A side of & or |, parenthesised unless a boolean literal, as the
+    generator writes 0b and 1b bare."""
+    return text if text in ("0b", "1b") else f"({text})"
+
+
 def holds(gen: QGenerator, node: exp.Expr) -> str:
     """q true exactly where the SQL condition is true."""
     if isinstance(node, exp.Paren):
@@ -122,7 +128,7 @@ def holds(gen: QGenerator, node: exp.Expr) -> str:
             # A boolean column a side: q's and/or, as the reader takes a
             # column beside them for a condition (f|x reads as GREATEST).
             glyph = " and " if isinstance(node, exp.And) else " or "
-        return f"({holds(gen, node.this)}){glyph}({holds(gen, node.expression)})"
+        return f"{par(holds(gen, node.this))}{glyph}{par(holds(gen, node.expression))}"
     if isinstance(node, exp.Is):
         return gen.sql(node)
     if isinstance(node, exp.In):
@@ -256,9 +262,9 @@ def fails(gen: QGenerator, node: exp.Expr) -> str:
     if isinstance(node, exp.Not):
         return holds(gen, node.this)
     if isinstance(node, exp.And):
-        return f"({fails(gen, node.this)})|({fails(gen, node.expression)})"
+        return f"{par(fails(gen, node.this))}|{par(fails(gen, node.expression))}"
     if isinstance(node, exp.Or):
-        return f"({fails(gen, node.this)})&({fails(gen, node.expression)})"
+        return f"{par(fails(gen, node.this))}&{par(fails(gen, node.expression))}"
     if isinstance(node, exp.Is):
         if isinstance(node.expression, exp.Boolean):
             inner = node.this

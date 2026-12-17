@@ -441,6 +441,15 @@ def constant(node: exp.Expr) -> bool:
     )
 
 
+def maybe_null(node: exp.Expr) -> bool:
+    """A constant that can be NULL: one over a NULL, NULLIF, TRY_CAST, or a
+    CASE with no ELSE."""
+    return bool(
+        node.find(exp.Null, exp.Nullif, exp.TryCast)
+        or any(not c.args.get("default") for c in node.find_all(exp.Case))
+    )
+
+
 def lifted(node: exp.Expr) -> bool:
     """A text expression over constants only: UPPER('ab') || 'c'. Its string
     literals are written as lists of one (literal_sql), and the value is the
@@ -653,14 +662,27 @@ class QGenerator(Generator):
             ):
                 # NOT of an unknown is unknown: the typed null, not q's not 0b.
                 return exp.Cast(this=exp.Null(), to=exp.DataType.build("BOOLEAN"))
+            subject = node.this
+            while isinstance(subject, (exp.Lower, exp.Upper, exp.Paren)):
+                subject = subject.this  # LOWER(NULL) is NULL
             if isinstance(node, (exp.Like, exp.ILike, exp.StartsWith, exp.EndsWith)) and (
-                null_condition(node.this) or isinstance(node.this, exp.Null)
+                null_condition(subject) or isinstance(subject, exp.Null)
             ):
                 # NULL LIKE 'a%' is NULL: q's like of a long null is 'type.
                 return exp.Cast(this=exp.Null(), to=exp.DataType.build("BOOLEAN"))
+            if (
+                isinstance(node, exp.Coalesce)
+                and len(node.expressions) == 1
+                and isinstance(unparen(node.expressions[0]), exp.Boolean)
+                and isinstance(unparen(node.this), (exp.Is, exp.NullSafeEQ, exp.NullSafeNEQ))
+            ):
+                # COALESCE(a IS NULL, FALSE): IS is never unknown, so it is a
+                # IS NULL, written the one way.
+                return unparen(node.this).copy()
             if isinstance(node, exp.Coalesce):
                 # COALESCE(NULL, x) is x: a NULL argument never decides it.
-                args = [node.this, *node.expressions]
+                # Each argument as it is written: COALESCE(NULL, NULL) is NULL.
+                args = [unknowns(unparen(a)) for a in [node.this, *node.expressions]]
                 kept = [a for a in args if not (isinstance(unparen(a), exp.Null) or null_cast(a))]
                 if not kept:
                     # Every argument null: the result is the typed one, if any.
@@ -679,6 +701,7 @@ class QGenerator(Generator):
                 and not isinstance(node.this, exp.Tuple)
                 and any(
                     not (isinstance(v, exp.Literal) or atomic_literal(v) or constant(v))
+                    or (constant(v) and maybe_null(v))
                     for v in node.expressions
                 )
             ):
@@ -786,6 +809,10 @@ class QGenerator(Generator):
             where = node.expression
             if isinstance(where, exp.Where) and isinstance(where.this, exp.Expr):
                 cond = where.this
+                from sqlglot_q.truth import null_condition
+
+                if (isinstance(cond, exp.Boolean) and not cond.this) or null_condition(cond):
+                    continue  # x where 0b is no row, as an unknown is written
                 if isinstance(cond, (exp.Boolean, exp.Null)) or constant(cond):
                     spread_cond = spread(cond)
                     if isinstance(spread_cond, Spread):
@@ -1554,10 +1581,16 @@ class QGenerator(Generator):
         text = self.joined(flatten_dpipe(node))
         columns = []
         for part in flatten_dpipe(node):
-            if not isinstance(part, exp.Literal) and not constant(part) and part not in columns:
+            if isinstance(part, exp.Literal) or part in columns:
+                continue
+            if not constant(part) or maybe_null(part):
+                # A constant that can be null (NULLIF('a', 'a'), LEFT(NULL, 2))
+                # makes || null on every row, as a column's null does on one.
                 columns.append(part)
         if not columns:
             return text
+        if all(constant(c) for c in columns):
+            return self.refuse("|| of constants that can be NULL has no q translation here")
         # || is NULL when any side is; CONCAT skips nulls.
         if not self.symbols:
             # || is NULL when a side is; a null string is the empty one.
@@ -2521,6 +2554,21 @@ def fold_not(node: exp.Expr) -> exp.Expr:
         inner = unparen(node.this).copy()  # NOT g NOT LIKE 'a%': g LIKE 'a%'
         inner.set("negate", None)
         return inner
+    pattern = node.expression if isinstance(node, exp.ILike) else None
+    if (
+        isinstance(pattern, exp.Literal)
+        and pattern.is_string
+        and not isinstance(node.parent, exp.Escape)
+    ):
+        # x ILIKE 'A%' is LOWER(x) LIKE 'a%', and is written as that is: a
+        # constant's is then lifted the one way, as the reader reads it back.
+        like = exp.Like(
+            this=exp.Lower(this=node.this.unnest().copy()),
+            expression=exp.Literal.string(pattern.this.lower()),
+        )
+        if node.args.get("negate"):
+            like.set("negate", True)
+        return like
     return node
 
 
@@ -2563,10 +2611,32 @@ def text_columns(node: exp.Case) -> list[exp.Expr]:
     return found
 
 
+def null_free(query: exp.Expr) -> bool:
+    """A subquery of one column it keeps no null of: SELECT g ... WHERE NOT
+    g IS NULL, as the semi-join writes it."""
+    select = query.this if isinstance(query, exp.Subquery) else query
+    if not isinstance(select, exp.Select) or len(select.expressions) != 1:
+        return False
+    column = unalias(select.expressions[0])
+    where = select.args.get("where")
+    if where is None:
+        return False
+    for part in where.this.flatten() if isinstance(where.this, exp.And) else [where.this]:
+        part = unparen(part)
+        if (
+            isinstance(part, exp.Not)
+            and isinstance(unparen(part.this), exp.Is)
+            and isinstance(unparen(part.this).expression, exp.Null)
+            and unparen(part.this).this == column
+        ):
+            return True
+    return False
+
+
 def q_comparison(node: exp.Coalesce):
     """The comparison in COALESCE(cmp, b) when b is what q's cmp gives on a
     null (qnulls.py's reading of q's comparisons as values)."""
-    from sqlglot_q.qnulls import CONTAINS, ORDERED, null_result
+    from sqlglot_q.qnulls import CONTAINS, ORDERED, null_result, nullable
 
     if len(node.expressions) != 1 or not isinstance(node.expressions[0], exp.Boolean):
         return None
@@ -2576,6 +2646,17 @@ def q_comparison(node: exp.Coalesce):
     want = node.expressions[0].this
     if isinstance(cmp, (*ORDERED, exp.EQ)) and null_result(cmp) is want:
         return cmp
+    if isinstance(cmp, exp.Between) and nullable(cmp.args["low"]):
+        return None  # 0N within (0N;1) is 1b: a null low bound is below x
+    if isinstance(cmp, exp.In) and (
+        (cmp.args.get("query") and not null_free(cmp.args["query"]))
+        or any(isinstance(v, exp.Null) for v in cmp.expressions)
+    ):
+        return None  # 0N in (...;0N) is 1b
+    if isinstance(cmp, (exp.Like, exp.ILike)):
+        pattern = cmp.expression
+        if isinstance(pattern, exp.Literal) and pattern.is_string and not pattern.this.strip("%"):
+            return None  # ` like "*" is 1b: '%' and '' match the null symbol
     if isinstance(cmp, (*CONTAINS, exp.Escape)) and want is False:
         return cmp  # s LIKE p ESCAPE e too: 0N like is 0b
     return None

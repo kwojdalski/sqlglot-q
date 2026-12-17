@@ -208,8 +208,8 @@ def within_nullable(node: exp.Expr, filter: bool, negated: bool = False) -> bool
     ):
         return False
     low, high = node.args["low"], node.args["high"]
-    if isinstance(low, exp.Null) or isinstance(high, exp.Null):
-        return True
+    if any(isinstance(x, exp.Null) for x in (node.this, low, high)):
+        return True  # 0N within (lo;hi) too: a null is below every value
     return (filter or negated) and bool(low.find(exp.Column, exp.Subquery, exp.Select))
 
 

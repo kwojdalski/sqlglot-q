@@ -32,7 +32,7 @@ def canonical(node: exp.Expr) -> exp.Expr:
     without adding parentheses for precedence, so a*(b+c) read from q's
     a*b+c would otherwise print as a * b + c."""
     node = strip_parens(node)
-    node = node.transform(unnegate).transform(one_case)
+    node = node.transform(unnegate).transform(one_case).transform(null_test)
 
     def wrap(n: exp.Expr) -> exp.Expr:
         if isinstance(n, (*COMPOUND, exp.Neg)):
@@ -60,6 +60,20 @@ def unnegate(node: exp.Expr) -> exp.Expr:
         node.set("negate", None)
         return exp.Not(this=node)
     return node
+
+
+def null_test(node: exp.Expr) -> exp.Expr:
+    """x IS NOT DISTINCT FROM NULL is x IS NULL, and IS DISTINCT FROM NULL is
+    NOT x IS NULL: q's x=0N and not null x, one spelling either way."""
+    if not isinstance(node, (exp.NullSafeEQ, exp.NullSafeNEQ)):
+        return node
+    a, b = node.this, node.expression
+    if isinstance(a, exp.Null):
+        a, b = b, a
+    if not isinstance(b, exp.Null):
+        return node
+    test = exp.Is(this=a.copy(), expression=exp.Null())
+    return test if isinstance(node, exp.NullSafeEQ) else exp.Not(this=test)
 
 
 def one_case(node: exp.Expr) -> exp.Expr:
