@@ -1834,8 +1834,11 @@ class Statement:
             if not isinstance(right, Rows) or len(right.args["items"]) != 2:
                 self.fail("within takes two bounds")
             low, high = right.args["items"]
+            from sqlglot_q.qnulls import nullable
+
             if isinstance(bare(left), exp.Null) or any(
-                b.find(exp.Column, exp.Null, exp.Subquery, exp.Select) for b in (low, high)
+                b.find(exp.Column, exp.Null, exp.Subquery, exp.Select) or nullable(b)
+                for b in (low, high)
             ):
                 # A bound that can be null: q's null is below every value, so
                 # x within (0N;5) is x<=5, nulls too. It is two comparisons, read

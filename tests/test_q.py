@@ -1182,8 +1182,8 @@ class TestNinthSweep(unittest.TestCase):
             sqlglot.parse_one(
                 "select from t where not `long$x within (ceiling 1;n+7)", read="q"
             ).sql(),
-            "SELECT * FROM t WHERE NOT CAST(COALESCE(x BETWEEN CEIL(1) AND (n + 7), FALSE)"
-            " AS BIGINT)",
+            "SELECT * FROM t WHERE NOT CAST((COALESCE(CEIL(1) <= x, FALSE) OR (CEIL(1) IS NULL))"
+            " AND (COALESCE(x <= (n + 7), FALSE) OR (x IS NULL)) AS BIGINT)",
         )
 
 
@@ -1599,8 +1599,13 @@ class TestNinthSweepAggregates(unittest.TestCase):
         sql = self.read(q)
         self.assertEqual(
             sql,
-            "SELECT * FROM t WHERE CAST(COALESCE(3.5 BETWEEN CASE WHEN 3.5 >= 2 THEN 3.5"
-            " ELSE -1 END AND 4.5, FALSE) AS BIGINT)",
+            "SELECT * FROM t WHERE CAST(COALESCE(CASE WHEN 3.5 >= 2 THEN 3.5 ELSE -1 END <= 3.5,"
+            " TRUE) AND COALESCE(3.5 <= 4.5, FALSE) AS BIGINT)",
+        )
+        # A constant bound that is null: 7 within (0N;n) is 7<=n in q.
+        self.assertEqual(
+            self.read("select c:7 within (neg 0N;n) from t"),
+            "SELECT COALESCE((-NULL) <= 7, TRUE) AND COALESCE(7 <= n, FALSE) AS c FROM t",
         )
         self.assertEqual(self.read(self.q(sql)), sql)
 

@@ -193,14 +193,6 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
             and nullable(node.args["high"])
             and not nullable(node.args["low"])
         )
-        or (
-            # A computed constant low bound, 3.5 within (?[c;3.5;-1];4): no
-            # null, as ceiling 1 is not; decided, as the writer would
-            # otherwise take it for one that can be.
-            isinstance(node, exp.Between)
-            and nullable(node.args["low"])
-            and not node.args["low"].find(exp.Column, exp.Subquery, exp.Select)
-        )
     ):
         # 0N in 1 2 and 0N within 1 3 are false in q, NULL in SQL; so is
         # 0 within (0;0N), a null being below every value.
@@ -308,7 +300,11 @@ def within_nullable(node: exp.Expr, filter: bool, negated: bool = False) -> bool
     # Under a cast or arithmetic q's boolean is a number, never null: the
     # full form too, as for a comparison there.
     either = filter or negated or node.meta.get("q_operand")
-    return bool(either) and bool(low.find(exp.Column, exp.Subquery, exp.Select))
+    if not low.find(exp.Column, exp.Subquery, exp.Select):
+        # A computed constant bound, ?[c;3.5;-1] or neg 0N: null or not, the
+        # full form says what q does, where the writer takes it as nullable.
+        return nullable(low)
+    return bool(either)
 
 
 def expand_within(node: exp.Expr, filter: bool) -> exp.Expr:
