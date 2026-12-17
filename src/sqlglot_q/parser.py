@@ -82,6 +82,7 @@ from sqlglot_q.generator import (
     RUNNING_MAX,
     RUNNING_MIN,
     RUNNING_SUM,
+    SET_ROUNDED,
     SIGN,
     SUBSTRING,
     SUBSTRING_FROM,
@@ -109,6 +110,7 @@ from sqlglot_q.generator import (
     TYPES,
     UNIX_SCALES,
     UNIX_TIME,
+    decimal_chain,
     deep,
     maybe_null,
 )
@@ -881,10 +883,18 @@ class Statement:
             # `long${half even} 2.5 is 2: the cast of a DOUBLE. SQL's 2.5 is a
             # DECIMAL, which CAST rounds half away from zero (3), so the
             # literal is read as the double it is in q, 2.5e0.
-            lit = bare(arg)
-            lit = lit.this if isinstance(lit, exp.Neg) else lit
-            if isinstance(lit, exp.Literal) and not lit.is_string and "e" not in lit.this.lower():
-                if "." in lit.this:
+            # So too each in its arithmetic: 1.5+1 is the DOUBLE 2.5 in q.
+            stack = [arg]
+            while stack:
+                lit = bare(stack.pop())
+                if isinstance(lit, (exp.Neg, exp.Add, exp.Sub, exp.Mul, exp.Mod)):
+                    stack += [lit.this, *([lit.expression] if lit.expression else [])]
+                elif (
+                    isinstance(lit, exp.Literal)
+                    and not lit.is_string
+                    and "e" not in lit.this.lower()
+                    and "." in lit.this
+                ):
                     lit.set("this", f"{lit.this}e0")
         if type_name == "" and isinstance(arg, exp.Cast):
             return arg  # `$string x
@@ -917,7 +927,9 @@ class Statement:
                 bare(arg).this if isinstance(bare(arg), exp.Neg) else bare(arg), exp.Literal
             )
             and not boolean(arg)
+            and not decimal_chain(arg)[1]
         ):
+            # (1.5 + 1 is a DECIMAL, which SQL rounds as q does.)
             # q's `long$x rounds a float half away from zero (2.5 to 3); SQL's
             # CAST of a DOUBLE rounds half to even (2). ROUND is q's rounding,
             # and leaves an integer as it is.
@@ -1060,6 +1072,14 @@ class Statement:
             return exp.RegexpReplace(
                 this=value, expression=pattern, replacement=replacement, single_replace=True
             )
+        if text == SET_ROUNDED and self.is_("["):
+            # SET c = v, a float rounded half to even into an integer column.
+            self.expect("[")
+            self.expr(set())
+            self.expect(";")
+            value = self.expr(set())
+            self.expect("]")
+            return TypedAs(this=value)
         if text == NULLIF_ANY and self.is_("["):
             self.expect("[")
             value = self.expr(set())

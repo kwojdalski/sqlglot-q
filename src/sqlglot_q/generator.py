@@ -322,6 +322,11 @@ FULL_JOIN = (
     "(ej[k;a;b] uj y where not (k#y) in k#b) uj z where not (k#z) in k#a}"
 )
 HALF_EVEN = "{f:floor x+0.5;f-(x=f-0.5)&1=f mod 2}"
+# SET c = v keeping c's type: a float into an integer column rounded half to
+# even, as SQL's implicit cast of a DOUBLE is; q's own cast rounds half away.
+SET_ROUNDED = (
+    "{$[((type x) in 5 6 7h)&(abs type y) in 8 9h;(type x)$" + HALF_EVEN + " y;(type x)$y]}"
+)
 # x IN (SELECT ...): q's in, but a long against floats (two number types)
 # compared as floats, where in raises 'type.
 IN_ANY = (
@@ -1903,6 +1908,19 @@ class QGenerator(Generator):
             if "e" not in literal.this.lower():
                 return f"`{name}${arg}"
         if name in INTEGERS:
+            decimal, literal_only = decimal_chain(node.this)
+            if decimal and literal_only:
+                # CAST(1.5 + 1 AS BIGINT): a DECIMAL, rounded half away from
+                # zero, as q's `long$ is.
+                return f"`{name}${arg}"
+            if decimal:
+                # o * 1.5 is a DECIMAL where o is an integer (rounded half away)
+                # and a DOUBLE where it is a float (half to even): q's float
+                # does not say which.
+                return self.refuse(
+                    "CAST to an integer of arithmetic with a decimal literal has no q"
+                    " translation: its rounding depends on the column's type"
+                )
             # SQL casts a float to an integer rounding half to even (2.5 is 2,
             # 3.5 is 4); q's `long$ rounds half away from zero (2.5 is 3).
             return f"`{name}${HALF_EVEN} {arg}"
@@ -2433,7 +2451,16 @@ class QGenerator(Generator):
                 # A column keeps its type, as SQL's: q refuses 0 into a
                 # float column ('type) where SQL converts, and v%3 would make
                 # a long column float where SQL rounds it back.
-                value = f"(type {col})${self.operand_text(e.expression, value)}"
+                decimal, _ = decimal_chain(e.expression)
+                bare_value = unparen(e.expression)
+                if isinstance(bare_value, exp.Neg):
+                    bare_value = unparen(bare_value.this)
+                if decimal or isinstance(bare_value, (exp.Literal, exp.Boolean, exp.Null)):
+                    # A DECIMAL is rounded half away from zero, as q's cast is.
+                    value = f"(type {col})${self.operand_text(e.expression, value)}"
+                else:
+                    # A DOUBLE into an integer column: half to even.
+                    value = f"{SET_ROUNDED}[{col};{value}]"
             sets.append(f"{col}:{value}")
         sets = ",".join(sets)
         return f"update {sets} from `{self.table_sql(node.this)}{where}"
@@ -2945,6 +2972,32 @@ def q_comparison(node: exp.Coalesce):
 
 def atomic_literal(node: exp.Expr) -> bool:
     return isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal)
+
+
+def decimal_chain(node: exp.Expr) -> tuple[bool, bool]:
+    """Whether SQL's arithmetic of node can be a DECIMAL (a decimal literal,
+    1.5, in its + - * %, and no float one, 1.5e0), and whether it is all
+    literals, so certainly one. / is a DOUBLE whatever its sides."""
+    found = {"decimal": False, "double": False, "other": False}
+
+    def walk(n: exp.Expr) -> None:
+        n = unparen(n)
+        if isinstance(n, exp.Neg):
+            walk(n.this)
+        elif isinstance(n, (exp.Add, exp.Sub, exp.Mul, exp.Mod)):
+            walk(n.this)
+            walk(n.expression)
+        elif isinstance(n, exp.Literal) and not n.is_string:
+            if "e" in n.this.lower():
+                found["double"] = True
+            elif "." in n.this:
+                found["decimal"] = True
+        else:
+            found["other"] = True
+
+    walk(node)
+    decimal = found["decimal"] and not found["double"]
+    return decimal, decimal and not found["other"]
 
 
 def blank_part(part: exp.Expr) -> exp.Expr:

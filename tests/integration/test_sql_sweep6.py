@@ -182,6 +182,8 @@ QUERIES = [
     "SELECT g FROM t GROUP BY g HAVING COUNT(n) FILTER (WHERE RIGHT(g, 2) NOT LIKE 'a%') > 1",
     "SELECT COALESCE(COALESCE(CAST(NULL AS BOOLEAN), FALSE), FALSE) OR g = 'a' AS c FROM t",
     "SELECT g || s || CAST(o AS VARCHAR) AS c, NULLIF(s || 'x', g) AS d FROM t",
+    "SELECT CAST(1.5 + 1 AS BIGINT) AS a, CAST(1.5e0 + 1 AS BIGINT) AS b,"
+    " CAST(o * 2.5e0 AS INT) AS c FROM t",
 ]
 
 ONE_WAY: set[str] = set()

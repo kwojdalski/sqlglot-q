@@ -1445,3 +1445,25 @@ class TestNinthSweepAggregates(unittest.TestCase):
     def test_one_row_insert_with_columns_reads_back(self):
         q1 = self.q("INSERT INTO t (g, n) VALUES ('z', 9)")
         self.assertEqual(self.read(q1), "INSERT INTO t (g, n) VALUES ('z', 9)")
+
+    def test_integer_casts_of_decimal_arithmetic(self):
+        self.assertEqual(
+            self.q("SELECT CAST(1.5 + 1 AS BIGINT) AS c FROM t"),
+            "select c:{(count x)#y}[i;`long$(1.5+1)] from t",
+        )
+        with self.assertRaises(UnsupportedError):
+            sqlglot.transpile(
+                "SELECT CAST(o * 1.5 AS INT) AS c FROM t",
+                write="q",
+                unsupported_level=ErrorLevel.RAISE,
+            )
+        self.assertEqual(
+            self.read(self.q("SELECT CAST(1.5e0 + 1 AS BIGINT) AS c FROM t")),
+            "SELECT CAST(1.5e0 + 1 AS BIGINT) AS c FROM t",
+        )
+
+    def test_update_rounds_a_float_into_an_integer_half_even(self):
+        q1 = self.q("UPDATE t SET n = x, o = 2.5")
+        self.assertIn("(type x)${f:floor x+0.5;f-(x=f-0.5)&1=f mod 2} y", q1)
+        self.assertIn("o:(type o)$2.5", q1)
+        self.assertEqual(self.read(q1), "UPDATE t SET n = x, o = 2.5")
