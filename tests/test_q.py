@@ -1699,3 +1699,9 @@ class TestNinthSweepAggregates(unittest.TestCase):
             "select c:{(count x)#y}[i;`boolean$1] from t",
         )
         self.settles("SELECT COUNT(*) FILTER (WHERE CAST(n AS BOOLEAN)) AS c FROM t")
+
+    def test_a_boolean_cast_read_from_q_is_true_on_null(self):
+        self.assertEqual(
+            self.read("select from t where `boolean$n"),
+            "SELECT * FROM t WHERE n IS DISTINCT FROM 0",
+        )

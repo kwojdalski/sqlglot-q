@@ -940,6 +940,12 @@ class Statement:
             # CAST of a DOUBLE rounds half to even (2). ROUND is q's rounding,
             # and leaves an integer as it is.
             arg = exp.Round(this=arg)
+        from sqlglot_q.qnulls import nullable
+
+        if type_name == "boolean" and not boolean(arg) and nullable(bare(arg)):
+            # `boolean$n is 1b on a null, a long null being no zero: n IS
+            # DISTINCT FROM 0, where SQL's CAST(n AS BOOLEAN) is NULL.
+            return exp.NullSafeNEQ(this=arg, expression=exp.Literal.number(0))
         return exp.Cast(this=arg, to=exp.DataType(this=kind))
 
     def lambda_call(self, text: str, stop: set[str]) -> exp.Expr:
