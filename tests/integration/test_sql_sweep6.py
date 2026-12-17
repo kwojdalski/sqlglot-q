@@ -186,6 +186,8 @@ QUERIES = [
     " CAST(o * 2.5e0 AS INT) AS c FROM t",
     "SELECT t.g, u.v, t2.w FROM t JOIN u ON t.g = u.g JOIN t2 ON t.o = t2.w",
     "SELECT t.g, u.v, t2.w FROM t JOIN u ON t.g = u.g JOIN t2 ON u.v = t2.a",
+    "SELECT a.g, b.s FROM t a LEFT JOIN t b ON a.o = b.n",
+    "SELECT t.g, t.n, x.s FROM t JOIN t2 ON t.n = t2.w JOIN t x ON t2.w = x.o",
 ]
 
 ONE_WAY: set[str] = set()

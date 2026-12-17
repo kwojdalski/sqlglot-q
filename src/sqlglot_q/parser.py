@@ -2477,6 +2477,14 @@ def source_table(parser: Statement, source: exp.Expr) -> tuple[exp.Expr, list[ex
             renamed = dict(right.args["pairs"])
             right = right.this
         right = exp.Subquery(this=right) if is_query(right) else as_table(parser, right)
+        taken = [left.alias_or_name, *(j.this.alias_or_name for j in joins)]
+        if isinstance(right, exp.Table) and not right.alias and right.name in taken:
+            # A table joined to itself: the second named apart, or SQL's
+            # t JOIN t is ambiguous.
+            drops = right.meta.get("drops")
+            right.set("alias", exp.TableAlias(this=exp.to_identifier(f"q_t{len(joins) + 1}")))
+            if drops:
+                right.meta["drops"] = drops
         keys = source.args["keys"]
         side = source.args.get("side")
         if side == "CROSS":
