@@ -119,6 +119,17 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
             operands(inner)
             inner = both_nullable(inner, filter=False)
         else:
+            if filter:
+                # not (o>=n)&1b keeps the rows q's o>=n is false on, a null o
+                # among them: each comparison of two nullable sides under the
+                # and/or in its whole null form, not the select list's.
+                for part in connected(inner):
+                    if (
+                        isinstance(part, ORDERED)
+                        and not part.meta.get("guarded")
+                        and null_result(part) is None
+                    ):
+                        part.meta["q_operand"] = True
             inner = faithful(node.this, filter=False)
         if isinstance(inner, exp.NullSafeEQ):
             # not w~'v: IS DISTINCT FROM, as the writer has it.
@@ -233,6 +244,19 @@ def null_comparison(node: exp.Expr) -> exp.Expr:
     return test if result == "null" else exp.Not(this=test)
 
 
+def connected(node: exp.Expr):
+    """The conditions an and/or (and not) is made of, itself if none."""
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if isinstance(node, (exp.And, exp.Or)):
+        yield from connected(node.this)
+        yield from connected(node.expression)
+    elif isinstance(node, exp.Not):
+        yield from connected(node.this)
+    else:
+        yield node
+
+
 def unguarded_in(node: exp.Expr) -> None:
     """x in exec c from s kept as a filter: q's in finds a null x among c's
     nulls, where SQL's x IN (SELECT c ...) never holds on a null x, and NOT
@@ -317,10 +341,14 @@ def where_list(cond: exp.Expr) -> exp.Expr:
     SQL's logic: the writer's where list, not (a), not (b)."""
     parts = list(bare_of(cond).flatten()) if isinstance(bare_of(cond), exp.And) else [cond]
     out, changed = [], False
-    for part in parts:
+    while parts:
+        part = parts.pop(0)
         inner = bare_of(part.this) if isinstance(bare_of(part), exp.Not) else None
         if isinstance(inner, exp.Or):
-            out += [negate(bare_of(x), True) for x in (inner.this, inner.expression)]
+            # Split again where a side is itself an or, as NOT (o >= n)'s
+            # whole null form is: the writer lists each.
+            sides = [negate(bare_of(x), True) for x in (inner.this, inner.expression)]
+            parts[:0] = sides
             changed = True
         else:
             out.append(part)

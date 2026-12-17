@@ -288,6 +288,10 @@ READ_RUN = [
     # not of a guarded not keeps the rows its null side makes false.
     'select from t where not ((not null s)&not s like "a*")',
     "select m:last asc o where (n>1)&((o>1)&(x>1)) from t",
+    # Two nullable sides under not in a filter: q keeps the null o rows.
+    "select from t where not (o>=n)&1b",
+    "select from t where not (o>=n)|g=`a",
+    "select from t where not (7>n)&g=`a",
 ]
 
 

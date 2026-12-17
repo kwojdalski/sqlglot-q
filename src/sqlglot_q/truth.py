@@ -116,9 +116,10 @@ def holds(gen: QGenerator, node: exp.Expr) -> str:
     if isinstance(node, exp.Not):
         inner = node.this.unnest() if isinstance(node.this, exp.Paren) else node.this
         if isinstance(inner, exp.Connector) and not three_valued(inner):
-            # Never unknown: q's own not, as unknown() writes it, rather
-            # than pushed in by De Morgan, so the two spellings settle.
-            return f"not ({holds(gen, inner)})"
+            # Never unknown: q's own not of its value, as unknown() writes
+            # it, rather than pushed in by De Morgan, so the two spellings
+            # settle; the reader reads what is under a not as values.
+            return f"not ({gen.sql(inner)})"
         return fails(gen, node.this)
     if isinstance(node, (exp.And, exp.Or)):
         glyph = "&" if isinstance(node, exp.And) else "|"

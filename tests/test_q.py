@@ -1576,3 +1576,20 @@ class TestNinthSweepAggregates(unittest.TestCase):
         sql = "SELECT (s LIKE 'a%' OR COALESCE(NOT (TRUE), FALSE)) AS c0 FROM t"
         self.assertEqual(self.q(sql), 'select c0:(s like "a*")|0b from t')
         self.settles(sql)
+
+    def test_not_of_a_never_unknown_and_settles(self):
+        for q in ("select from t where not (7>n)&2i=3.5", "select from t where not (7>n)&g=`a"):
+            sql = self.read(q)
+            self.assertEqual(self.read(self.q(sql)), sql)
+
+    def test_two_nullable_sides_under_not_in_a_filter_keep_null_rows(self):
+        self.assertEqual(
+            self.read("select from t where not (o>=n)&1b"),
+            "SELECT * FROM t WHERE NOT ((COALESCE(o >= n, FALSE) OR (n IS NULL)) AND TRUE)",
+        )
+        for q in (
+            "select from t where not (o>=n)|g=`a",
+            "select from t where not (o>n)|(n<o)|g=`a",
+        ):
+            sql = self.read(q)
+            self.assertEqual(self.read(self.q(sql)), sql)
