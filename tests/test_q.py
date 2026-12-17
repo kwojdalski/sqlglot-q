@@ -1536,3 +1536,23 @@ class TestNinthSweepAggregates(unittest.TestCase):
         ):
             with self.assertRaises(UnsupportedError):
                 sqlglot.transpile(sql, write="q", unsupported_level=ErrorLevel.RAISE)
+
+    def test_not_of_is_true_of_a_two_valued_condition_settles(self):
+        for sql in (
+            "SELECT n FROM t WHERE NOT ((n IS NULL) IS TRUE)",
+            "SELECT n FROM t WHERE NOT ((STARTS_WITH('abc', 'a')) IS TRUE)",
+            "SELECT n FROM t WHERE NOT ((n IS NOT NULL) IS TRUE)",
+            "SELECT n FROM t WHERE NOT ((NOT n IS NULL) IS FALSE)",
+        ):
+            self.settles(sql)
+        self.assertEqual(
+            self.q("SELECT n FROM t WHERE NOT ((n IS NULL) IS TRUE)"),
+            "select n from t where not null n",
+        )
+
+    def test_not_of_a_guarded_not_keeps_the_null_rows(self):
+        self.assertEqual(
+            self.read('select from t where not ((not null s)&not s like "a*")'),
+            "SELECT * FROM t WHERE NOT COALESCE(NOT s LIKE 'a%', FALSE)",
+        )
+        self.settles("SELECT n FROM t WHERE NOT ((NOT (s LIKE 'a%')) IS TRUE)")

@@ -192,6 +192,8 @@ QUERIES = [
     "SELECT t.g, t.n, u.v, SUM(u.v) OVER (PARTITION BY t.g ORDER BY t.n) AS r"
     " FROM t JOIN u ON t.g = u.g",
     "SELECT t.g, t.n, x.s FROM t JOIN t2 ON t.n = t2.w JOIN t x ON t2.w = x.o",
+    "SELECT n FROM t WHERE NOT ((n IS NULL) IS TRUE)",
+    "SELECT n, s FROM t WHERE NOT ((NOT (s LIKE 'a%')) IS TRUE)",
 ]
 
 ONE_WAY: set[str] = set()
@@ -280,6 +282,8 @@ READ_RUN = [
     'select from t where s like "*"',
     # A key under by is the group's list of it.
     "select k:g, c:count i by g from t",
+    # not of a guarded not keeps the rows its null side makes false.
+    'select from t where not ((not null s)&not s like "a*")',
 ]
 
 

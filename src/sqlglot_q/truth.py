@@ -293,7 +293,18 @@ def fails(gen: QGenerator, node: exp.Expr) -> str:
                     for x in (inner.this, inner.expression)
                 ]
                 return holds(gen, exp.Or(this=sides[0], expression=sides[1]))
-            return f"not ({gen.sql(node)})"  # c IS TRUE is never unknown
+            # c IS TRUE is never unknown. A null test or a text already
+            # parenthesised takes q's not bare, as NOT c is read back.
+            from sqlglot_q.query import enclosed
+
+            if not three_valued(inner):
+                # c never unknown: c IS TRUE fails where c does, IS FALSE
+                # where c holds, written as NOT c and c are.
+                return fails(gen, inner) if value else holds(gen, inner)
+            text = gen.sql(node)
+            if isinstance(inner, exp.Is) or enclosed(text):
+                return f"not {text}"
+            return f"not ({text})"
         return f"not {gen.sql(node)}"
     if isinstance(node, exp.In):
         query = node.args.get("query")

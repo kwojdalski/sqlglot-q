@@ -3105,7 +3105,14 @@ def tidy(node: exp.Expr) -> exp.Expr:
         inner = bare(node.this)
         if isinstance(inner, exp.Boolean):
             return exp.Boolean(this=not inner.this)
-        if isinstance(inner, exp.Not) and condition_like(bare(inner.this)):
+        if (
+            isinstance(inner, exp.Not)
+            and condition_like(bare(inner.this))
+            and not inner.meta.get("guarded")
+        ):
+            # (Not under a guard: (not null s)&not s like "a*" is false on a
+            # null s, which SQL's NOT s LIKE leaves unknown; not of it is
+            # true there, where s LIKE would drop the row.)
             return bare(inner.this)
     if isinstance(node, exp.First) and isinstance(bare(node.this), NoneOf):
         return exp.Null()  # first 0#o: a null of o's type
