@@ -157,6 +157,7 @@ QUERIES = [
     "SELECT 'Ab' AS x, 'a' AS y FROM s",
     "SELECT a, 'b' || CAST(-a AS VARCHAR) AS x, w || CAST(a AS VARCHAR) AS y FROM s",
     "SELECT a, 'abc' <> 'abc' AS x, w <> 'abc' AS y FROM s",
+    "SELECT a FROM s WHERE 'ab' <= LEFT(w, 2)",
 ]
 
 

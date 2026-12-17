@@ -910,6 +910,12 @@ class Statement:
             return literal(bare(arg))
         if type_name == "" and isinstance(bare(arg), exp.Concat):
             return bare(arg)  # `$(a,'b): the joined text, as a symbol
+        from sqlglot_q.generator import text_valued
+
+        if type_name == "" and text_valued(bare(arg)):
+            # (`$"ab")<=`$f[2;s]: LEFT(s, 2) compared as a symbol, as the
+            # generator compares text in string mode.
+            return bare(arg)
         if type_name == "" and isinstance(bare(arg), (Joins, exp.Trim)):
             arg = bare(arg)
             return concat(self, arg) if isinstance(arg, Joins) else arg

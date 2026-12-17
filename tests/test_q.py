@@ -1660,3 +1660,11 @@ class TestNinthSweepAggregates(unittest.TestCase):
         ):
             sql = self.read(q)
             self.assertEqual(self.read(self.q(sql)), sql)
+
+    def test_a_text_function_compared_as_a_symbol_reads_back(self):
+        string = "q, string_literals=string"
+        sql = "SELECT 'ab' <= LEFT(s, 2) AS c0 FROM t"
+        q = sqlglot.transpile(sql, write=string)[0]
+        back = sqlglot.parse_one(q, read=string).sql()
+        self.assertEqual(back, "SELECT COALESCE('ab' <= LEFT(s, 2), FALSE) AS c0 FROM t")
+        self.assertEqual(sqlglot.transpile(back, write=string)[0], q)
