@@ -1501,3 +1501,13 @@ class TestNinthSweepAggregates(unittest.TestCase):
             self.settles("SELECT a.g, b.s FROM t a JOIN t b ON a.o = b.n"),
             "SELECT t.g, q_t1.s FROM t JOIN t AS q_t1 ON t.o = q_t1.n",
         )
+
+    def test_a_window_over_a_join_keeps_whose_columns(self):
+        self.assertEqual(
+            self.settles(
+                "SELECT t.g, u.v, ROW_NUMBER() OVER (PARTITION BY t.g ORDER BY t.n) AS r"
+                " FROM t JOIN u ON t.g = u.g"
+            ),
+            "SELECT g, u.v, ROW_NUMBER() OVER (PARTITION BY g ORDER BY t.n ASC) AS r"
+            " FROM t JOIN u USING (g)",
+        )

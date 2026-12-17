@@ -369,4 +369,10 @@ def fold(node: exp.Select) -> exp.Select:
     if folded.args.get("order"):
         # ORDER BY a column the fold took away is ORDER BY its expression.
         folded.set("order", folded.args["order"].transform(swap))
+    if folded.args.get("joins"):
+        from sqlglot_q.parser import qualify_dropped
+
+        # The join's columns by the side that keeps them, as a select of the
+        # join itself has them.
+        qualify_dropped(folded)
     return folded
