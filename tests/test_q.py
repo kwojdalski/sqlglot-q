@@ -1420,3 +1420,15 @@ class TestNinthSweepAggregates(unittest.TestCase):
         q1 = sqlglot.transpile("SELECT a, CONCAT_WS('-', w, v) AS c FROM s", write=w)[0]
         back = sqlglot.parse_one(q1, read=w).sql()
         self.assertEqual(sqlglot.transpile(back, write=w)[0], q1)
+
+    def test_string_mode_case_of_text_valued_branches_picks_row_by_row(self):
+        w = "q, string_literals=string"
+        self.assertEqual(
+            sqlglot.transpile("SELECT a, CASE WHEN a > 2 THEN UPPER(w) END AS c FROM s", write=w)[
+                0
+            ],
+            'select a, c:{$[x;y;z]}\'[a>2;(upper w);(count i)#enlist ""] from s',
+        )
+        q1 = sqlglot.transpile("SELECT a, NULLIF(w || v, 'x') AS c FROM s", write=w)[0]
+        back = sqlglot.parse_one(q1, read=w).sql()
+        self.assertEqual(sqlglot.transpile(back, write=w)[0], q1)

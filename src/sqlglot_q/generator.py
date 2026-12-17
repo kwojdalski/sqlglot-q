@@ -2093,7 +2093,7 @@ class QGenerator(Generator):
         subject = node.this
         text_branches = not self.symbols and (
             node.meta.get("text")
-            or any(is_text(b) for b in branches if b is not None)
+            or any(is_text(b) or text_valued(b) for b in branches if b is not None)
             or any(b in text_columns(node) for b in branches if b is not None)
         )
         if text_branches:
@@ -3063,6 +3063,38 @@ def atomic_value(node: exp.Expr) -> bool:
 
 def is_text(node: exp.Expr) -> bool:
     return isinstance(node, exp.Literal) and node.is_string
+
+
+# Expressions whose value is text whatever their arguments: in string mode a
+# q list of strings, which ?[...] refuses.
+TEXT_VALUED = tuple(
+    getattr(exp, name)
+    for name in (
+        "DPipe",
+        "Concat",
+        "ConcatWs",
+        "Upper",
+        "Lower",
+        "Substring",
+        "Trim",
+        "Left",
+        "Right",
+        "Replace",
+        "Reverse",
+        "Repeat",
+        "Pad",
+        "Initcap",
+        "GroupConcat",
+    )
+    if hasattr(exp, name)
+)
+
+
+def text_valued(node: exp.Expr) -> bool:
+    node = unparen(node)
+    if isinstance(node, exp.Cast):
+        return node.to.this in TEXT
+    return isinstance(node, TEXT_VALUED)
 
 
 LONG = 2**63 - 1
