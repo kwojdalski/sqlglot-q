@@ -2464,7 +2464,10 @@ def source_table(parser: Statement, source: exp.Expr) -> tuple[exp.Expr, list[ex
             right = without_null_keys(right, keys)
         elif not side:
             this = without_null_keys(this, keys)
-        left, joins = source_table(parser, this)
+        if isinstance(this, exp.Select) and this.meta.get("join_rows"):
+            left, joins = this.args["from_"].this, list(this.args["joins"])
+        else:
+            left, joins = source_table(parser, this)
         renamed = {}
         if isinstance(right, Renamed) and side == "LEFT":
             pairs = right.args["pairs"]
@@ -3264,7 +3267,7 @@ def without_null_keys(node: exp.Expr, keys: list[str]) -> exp.Expr:
         return node
     if not isinstance(node.expressions[0], exp.Star) or node.expressions[0].args.get("except_"):
         return node
-    if any(node.args.get(k) for k in ("joins", "group", "order", "limit", "distinct")):
+    if any(node.args.get(k) for k in ("group", "order", "limit", "distinct")):
         return node
     where = node.args.get("where")
     if where is None:
@@ -3285,6 +3288,12 @@ def without_null_keys(node: exp.Expr, keys: list[str]) -> exp.Expr:
         and isinstance(p.this.this, exp.Column)
     )
     if len(names) != len(parts) or names != sorted(keys):
+        return node
+    if node.args.get("joins"):
+        # A join's rows without null keys, joined again: the join itself.
+        node = node.copy()
+        node.set("where", None)
+        node.meta["join_rows"] = True
         return node
     source = node.args["from_"].this
     if isinstance(source, exp.Subquery):

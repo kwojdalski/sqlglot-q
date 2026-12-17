@@ -1473,3 +1473,9 @@ class TestNinthSweepAggregates(unittest.TestCase):
             self.q("SELECT CAST((FALSE) IS TRUE AS INT) AS c FROM t"),
             self.q("SELECT CAST(FALSE AS INT) AS c FROM t"),
         )
+
+    def test_a_join_after_an_inner_join_reads_back(self):
+        self.assertEqual(
+            self.settles("SELECT t.g, u.v, t2.w FROM t JOIN u ON t.g = u.g JOIN t2 ON t.o = t2.w"),
+            "SELECT g, u.v, t2.w FROM t JOIN u USING (g) JOIN t2 ON t.o = t2.w",
+        )
