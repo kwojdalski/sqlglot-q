@@ -1825,12 +1825,16 @@ class QGenerator(Generator):
             return self.case_sql(case)
         if (
             not self.symbols
-            and len(items) == 2
+            and not any(text_valued(i) for i in items)
             and not any(atomic_value(i) or is_text(i) or isinstance(i, exp.Null) for i in items)
         ):
-            # Two columns, strings or not: chosen when the query runs.
-            return f"{ANY_FILL}[{self.sql(items[0])};{self.sql(items[1])}]"
-        if not self.symbols and any(is_text(i) for i in items):
+            # Columns, strings or not: chosen when the query runs, the last
+            # two first (COALESCE(a, b, c) as COALESCE(a, COALESCE(b, c))).
+            text = self.sql(items[-1])
+            for item in reversed(items[:-1]):
+                text = f"{ANY_FILL}[{self.sql(item)};{text}]"
+            return text
+        if not self.symbols and any(is_text(i) or text_valued(i) for i in items):
             # ^ cannot fill strings: the first non-empty, row by row.
             text = self.text_rows(items[-1])
             for item in reversed(items[:-1]):

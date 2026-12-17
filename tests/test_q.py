@@ -1432,3 +1432,12 @@ class TestNinthSweepAggregates(unittest.TestCase):
         q1 = sqlglot.transpile("SELECT a, NULLIF(w || v, 'x') AS c FROM s", write=w)[0]
         back = sqlglot.parse_one(q1, read=w).sql()
         self.assertEqual(sqlglot.transpile(back, write=w)[0], q1)
+
+    def test_string_mode_coalesce_of_three_never_uses_fill(self):
+        w = "q, string_literals=string"
+        q1 = sqlglot.transpile("SELECT COALESCE(w, v, UPPER(w)) AS c FROM s", write=w)[0]
+        self.assertNotIn("^", q1)
+        q2 = sqlglot.transpile("SELECT COALESCE(w, v, a) AS c FROM s", write=w)[0]
+        self.assertNotIn(")^", q2)
+        back = sqlglot.parse_one(q2, read=w).sql()
+        self.assertEqual(sqlglot.transpile(back, write=w)[0], q2)

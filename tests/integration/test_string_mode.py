@@ -35,6 +35,7 @@ QUERIES = [
     "SELECT a, w || '-' || v AS c FROM s",
     "SELECT a, CONCAT(w, v) AS c FROM s",
     "SELECT a, CONCAT_WS('-', w, v) AS c FROM s",
+    "SELECT a, COALESCE(w, v, UPPER(v)) AS c, COALESCE(UPPER(w), v) AS d FROM s",
     "SELECT a, CASE WHEN a > 2 THEN UPPER(w) END AS c, NULLIF(w || v, 'bqq') AS d FROM s",
     "SELECT a, CASE WHEN a > 2 THEN CAST(a AS VARCHAR) ELSE LOWER(v) END AS c FROM s",
     "SELECT w, COUNT(*) AS c FROM s GROUP BY w",
