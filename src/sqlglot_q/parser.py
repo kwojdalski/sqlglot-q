@@ -681,6 +681,17 @@ class Statement:
             return exp.Neg(this=arg)
         if word == "string":
             return exp.Cast(this=arg, to=exp.DataType.build("VARCHAR"))
+        number = bare(arg).this if isinstance(bare(arg), exp.Neg) else bare(arg)
+        if (
+            word in ("sum", "first")
+            and isinstance(number, exp.Literal)
+            and not number.is_string
+            and not arg.meta.get("spread")
+            and not bare(arg).meta.get("spread")
+        ):
+            # sum 2 is 2: the sum (or first) of an atom is the atom, not 2 per
+            # row (the generator spreads SUM(2)'s 2 over the rows first).
+            return bare(arg)
         if word == "sum" and isinstance(arg, NullsAsNull):
             return self.aggregate_of("sum", arg.this)  # SUM, NULL over no values
         if word == "sum" and not boolean(arg):
@@ -744,7 +755,13 @@ class Statement:
         if word == "last" and isinstance(arg, QCall) and arg.args["fn"] == "asc":
             return aggregate(exp.Max, arg.this)  # last asc: nulls sort first
         if word == "sum" and boolean(arg):
-            return exp.CountIf(this=bare(arg))  # sum c counts the rows where c holds
+            # sum c counts the rows where c holds: COUNT(*) FILTER (WHERE c),
+            # as count i where c reads, so the two settle on one spelling.
+            return exp.Filter(this=exp.Count(this=exp.Star()), expression=exp.Where(this=bare(arg)))
+        if word in (*STATISTICS, "avg", "med") and boolean(arg):
+            # avg n>1 is the share of rows it holds on, q's boolean a number;
+            # SQL's AVG takes no BOOLEAN.
+            arg = exp.Cast(this=arg, to=exp.DataType.build("INT"))
         if word in STATISTICS:
             return STATISTICS[word](this=arg)
         if word in ("med", "first") and non_null(arg):
@@ -1348,7 +1365,9 @@ class Statement:
         self.expect(";")
         value = self.expr(set())
         self.expect("]")
-        return spread_value(value)
+        spread = spread_value(value)
+        spread.meta["spread"] = True  # a value per row, as SUM(2) reads it
+        return spread
 
     def parenthesised(self) -> exp.Expr:
         if self.is_(")"):

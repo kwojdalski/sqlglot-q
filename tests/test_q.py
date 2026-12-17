@@ -1297,3 +1297,30 @@ class TestNinthSweepAggregates(unittest.TestCase):
             self.read("select from t where n in exec a from t2 where not null a"),
             "SELECT * FROM t WHERE n IN (SELECT a FROM t2 WHERE NOT a IS NULL)",
         )
+
+    def test_sum_or_first_of_an_atom_is_the_atom(self):
+        self.assertEqual(
+            self.read("select c:sum 1 by g from t"), "SELECT g, 1 AS c FROM t GROUP BY g"
+        )
+        self.assertEqual(
+            self.read("select m:max n, c:sum 2 from t"), "SELECT MAX(n) AS m, 2 AS c FROM t"
+        )
+        self.assertEqual(
+            self.read("select m:max n, c:first 2 from t"), "SELECT MAX(n) AS m, 2 AS c FROM t"
+        )
+        # The generator's spread is a value per row: SUM(2).
+        self.assertEqual(
+            self.read("select c:sum {(count x)#y}[i;2] from t"),
+            "SELECT COALESCE(SUM(2), 0) AS c FROM t",
+        )
+
+    def test_sum_of_a_condition_reads_as_count_i_where_does(self):
+        self.assertEqual(
+            self.read("select c:sum n>1 from t"), self.read("select c:count i where n>1 from t")
+        )
+
+    def test_avg_of_a_condition_is_of_its_integer(self):
+        self.assertEqual(
+            self.read("select c:avg n>1 from t"),
+            "SELECT AVG(CAST(COALESCE(n > 1, FALSE) AS INT)) AS c FROM t",
+        )

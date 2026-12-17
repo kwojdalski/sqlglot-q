@@ -196,6 +196,10 @@ def test_q_returns_what_duckdb_returns(answers, sql):
 
 # q read back: run in q and, as SQL, in DuckDB, the same rows.
 READ_RUN = [
+    "select c:sum 1 by g from t",
+    "select m:max n, c:sum 2 from t",
+    "select c:sum n>1 by g from t",
+    "select c:avg n>1 by g from t",
     "select from t where not (0N>7)|n>1",
     # A nullable high bound, and a within cast under not in a filter.
     "select c:`long$0 within (0;n) from t",
