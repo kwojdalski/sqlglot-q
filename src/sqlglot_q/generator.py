@@ -1489,6 +1489,11 @@ class QGenerator(Generator):
         sep, *parts = node.expressions
         if not (isinstance(sep, exp.Literal) and sep.is_string):
             return self.refuse("CONCAT_WS is translated with a literal separator")
+        if any(is_text(p) and p.name == "" for p in parts):
+            # CONCAT_WS('-', '', g) is '-a': an empty part is not a null one,
+            # but q's empty text is its null, skipped.
+            return self.refuse("CONCAT_WS of an empty string part has no q translation")
+        parts = [blank_part(p) for p in parts]
         items = ";".join(self.sql(p) for p in parts)
         sep_text = f"({self.chars(sep.this)})"
         # Each part as its text (2.0, not q's 2), a null's being empty.
@@ -1769,15 +1774,7 @@ class QGenerator(Generator):
     def text_part(self, part: exp.Expr) -> str:
         """A part of a concatenation as its text, which CONCAT and || cast it
         to; a string (and in symbol mode a symbol) is its own."""
-        while (
-            isinstance(unparen(part), exp.Coalesce)
-            and len(unparen(part).expressions) == 1
-            and is_text(unparen(part).expressions[0])
-            and unparen(part).expressions[0].name == ""
-        ):
-            # COALESCE(g, '') as a part is g: the part's text of a null is ""
-            # already (string 0N is ""), as the reader reads it back.
-            part = unparen(part).this
+        part = blank_part(part)
         if not self.symbols and isinstance(part, exp.Cast) and part.to.this in TEXT:
             # CAST(n AS VARCHAR) in a CONCAT is n made text, as the part's
             # own conversion makes it and the reader reads it back.
@@ -2944,6 +2941,19 @@ def q_comparison(node: exp.Coalesce):
 
 def atomic_literal(node: exp.Expr) -> bool:
     return isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal)
+
+
+def blank_part(part: exp.Expr) -> exp.Expr:
+    """COALESCE(g, '') as a part of a concatenation is g: the part's text of
+    a null is "" already (string 0N is ""), as the reader reads it back."""
+    while (
+        isinstance(unparen(part), exp.Coalesce)
+        and len(unparen(part).expressions) == 1
+        and is_text(unparen(part).expressions[0])
+        and unparen(part).expressions[0].name == ""
+    ):
+        part = unparen(part).this
+    return part
 
 
 def nested_or(guards: list[str]) -> str:

@@ -1408,3 +1408,15 @@ class TestNinthSweepAggregates(unittest.TestCase):
 
     def test_nullif_of_a_concat_settles(self):
         self.settles("SELECT NULLIF(s || 'x', g) AS c FROM t")
+
+    def test_concat_ws_parts(self):
+        with self.assertRaises(UnsupportedError):
+            sqlglot.transpile(
+                "SELECT CONCAT_WS('-', '', g) AS c FROM t",
+                write="q",
+                unsupported_level=ErrorLevel.RAISE,
+            )
+        w = "q, string_literals=string"
+        q1 = sqlglot.transpile("SELECT a, CONCAT_WS('-', w, v) AS c FROM s", write=w)[0]
+        back = sqlglot.parse_one(q1, read=w).sql()
+        self.assertEqual(sqlglot.transpile(back, write=w)[0], q1)

@@ -34,6 +34,7 @@ QUERIES = [
     "SELECT a, UPPER(w) AS u FROM s",
     "SELECT a, w || '-' || v AS c FROM s",
     "SELECT a, CONCAT(w, v) AS c FROM s",
+    "SELECT a, CONCAT_WS('-', w, v) AS c FROM s",
     "SELECT w, COUNT(*) AS c FROM s GROUP BY w",
     "SELECT DISTINCT w FROM s",
     "SELECT a, w FROM s ORDER BY w, a",
