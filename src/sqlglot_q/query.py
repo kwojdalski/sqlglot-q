@@ -485,8 +485,13 @@ def projection(gen: QGenerator, items: list[exp.Expr]) -> list[str]:
                 out.append(gen.sql(item))
         return out
     out = []
+    from sqlglot_q.generator import SPREAD, SPREAD_ENLIST
+
+    # A string is a list of chars: enlisted, so each row has the whole string
+    # ((count x)#"Ab" would be "AbAb...", a char a row).
+    word = SPREAD if gen.symbols else SPREAD_ENLIST
     for item in items:
-        value = f"{{(count x)#y}}[i;{gen.sql(unalias(item))}]"
+        value = f"{word}[i;{gen.sql(unalias(item))}]"
         out.append(f"{gen.name(item.alias)}:{value}" if isinstance(item, exp.Alias) else value)
     return out
 

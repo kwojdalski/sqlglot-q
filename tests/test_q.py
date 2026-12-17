@@ -442,11 +442,11 @@ class TestSixthSweep(Validator):
         string = "q, string_literals=string"
         self.assertEqual(
             sqlglot.transpile("SELECT 'a' = 'abc' AS z FROM t", write=string)[0],
-            'select z:{(count x)#y}[i;(enlist "a")~"abc"] from t',
+            'select z:{(count x)#enlist y}[i;(enlist "a")~"abc"] from t',
         )
         self.assertEqual(
             sqlglot.transpile("SELECT NOT 'abc' = 'abc' AS z FROM t", write=string)[0],
-            'select z:{(count x)#y}[i;not "abc"~"abc"] from t',
+            'select z:{(count x)#enlist y}[i;not "abc"~"abc"] from t',
         )
 
     def test_decimal_cast_is_refused(self):
@@ -966,7 +966,9 @@ class TestEighthSweepMore(Validator):
         q = sqlglot.transpile(
             "SELECT 'b' IN ('', 'b') AS c FROM u", write="q, string_literals=string"
         )[0]
-        self.assertEqual(q, 'select c:{(count x)#y}[i;(enlist "b") in ("";enlist "b")] from u')
+        self.assertEqual(
+            q, 'select c:{(count x)#enlist y}[i;(enlist "b") in ("";enlist "b")] from u'
+        )
 
 
 class TestEighthSweepStringReading(unittest.TestCase):
@@ -1016,4 +1018,79 @@ class TestEighthSweepNullReading(unittest.TestCase):
             self.read("select from t where 2>=7%?[`abc=`b;2;0N]"),
             "SELECT * FROM t WHERE (2 >= (7 / CASE WHEN 'abc' = 'b' THEN 2 END))"
             " OR ((7 / CASE WHEN 'abc' = 'b' THEN 2 END) IS NULL)",
+        )
+
+
+class TestEighthSweepSettling(unittest.TestCase):
+    """q -> SQL -> q lands on the same q text."""
+
+    def settles(self, sql: str, write: str = "q") -> str:
+        q1 = sqlglot.transpile(sql, write=write)[0]
+        back = sqlglot.parse_one(q1, read=write).sql()
+        self.assertEqual(sqlglot.transpile(back, write=write)[0], q1)
+        return back
+
+    def test_repeated_not_and_negated_constant_settle(self):
+        self.assertEqual(
+            self.settles("SELECT NOT NOT NOT TRUE AS c FROM t"), "SELECT FALSE AS c FROM t"
+        )
+        self.assertEqual(
+            self.settles("SELECT * FROM t WHERE (NOT FALSE) OR n > 1"),
+            "SELECT * FROM t WHERE TRUE OR (n > 1)",
+        )
+
+    def test_running_count_reads_back_as_count(self):
+        self.assertEqual(
+            self.settles(
+                "SELECT COUNT(o) OVER (ORDER BY n ROWS BETWEEN UNBOUNDED PRECEDING"
+                " AND CURRENT ROW) AS c FROM t"
+            ),
+            "SELECT COUNT(o) OVER (ORDER BY n ASC ROWS BETWEEN UNBOUNDED PRECEDING"
+            " AND CURRENT ROW) AS c FROM t",
+        )
+
+    def test_groups_frame_takes_peers(self):
+        self.assertEqual(
+            self.settles(
+                "SELECT SUM(n) OVER (ORDER BY n GROUPS BETWEEN UNBOUNDED PRECEDING"
+                " AND CURRENT ROW) AS c FROM t"
+            ),
+            "SELECT SUM(n) OVER (ORDER BY n ASC) AS c FROM t",
+        )
+        with self.assertRaises(UnsupportedError):
+            sqlglot.transpile(
+                "SELECT SUM(n) OVER (ORDER BY n GROUPS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM t",
+                write="q",
+                unsupported_level=ErrorLevel.RAISE,
+            )
+
+    def test_string_mode_constant_select_keeps_whole_strings(self):
+        w = "q, string_literals=string"
+        self.assertEqual(
+            sqlglot.transpile("SELECT 'Ab' AS x, 'a' AS y FROM s", write=w)[0],
+            'select x:{(count x)#enlist y}[i;"Ab"], y:{(count x)#enlist y}[i;enlist "a"] from s',
+        )
+        self.settles("SELECT 'Ab' AS x, 'a' AS y FROM s", w)
+
+    def test_nested_simple_case_and_nullif_settle(self):
+        self.assertEqual(
+            self.settles(
+                "SELECT CASE n WHEN 1 THEN 2 ELSE CASE o WHEN 3 THEN 4 END END AS c FROM t"
+            ),
+            "SELECT CASE WHEN n = 1 THEN 2 WHEN o = 3 THEN 4 END AS c FROM t",
+        )
+        self.settles("SELECT NULLIF(NULLIF(n, 1), 2) AS c FROM t")
+
+    def test_null_tests_of_parenthesised_values(self):
+        self.assertEqual(
+            sqlglot.transpile("SELECT * FROM t WHERE (n) IS NULL", write="q")[0],
+            "select from t where null n",
+        )
+        self.settles("SELECT * FROM t WHERE NOT (n > 1 AND o < 2)")
+
+    def test_string_mode_concat_of_a_cast_settles(self):
+        w = "q, string_literals=string"
+        self.assertEqual(
+            self.settles("SELECT 'b' || CAST(-a AS VARCHAR) AS c FROM t2", w),
+            "SELECT 'b' || CAST(-a AS VARCHAR) AS c FROM t2",
         )

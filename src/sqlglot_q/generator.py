@@ -1192,7 +1192,7 @@ class QGenerator(Generator):
                 # (n < 3) IS NULL: where the condition is unknown. q's
                 # boolean n<3 is never null, so null (n<3) is never true.
                 return unknown(self, node.this)
-            return self.is_null(self.sql(node.this))
+            return self.is_null(self.sql(unparen(node.this)))
         if isinstance(node.expression, exp.Boolean):
             # c IS TRUE: where c is true, never unknown; IS FALSE where false.
             from sqlglot_q.truth import fails, holds
@@ -1480,6 +1480,10 @@ class QGenerator(Generator):
             ],
             default=node.this.copy(),
         )
+        from sqlglot_q.canonical import one_case
+
+        # NULLIF(CASE ... END, b) is one CASE, as the reader reads it back.
+        case = one_case(case)
         if not self.symbols and any(is_text(x) for x in (node.this, node.expression)):
             case.meta["text"] = True  # NULLIF(w, ''): the branches are text
         return self.case_sql(case)
@@ -1647,6 +1651,10 @@ class QGenerator(Generator):
     def text_part(self, part: exp.Expr) -> str:
         """A part of a concatenation as its text, which CONCAT and || cast it
         to; a string (and in symbol mode a symbol) is its own."""
+        if not self.symbols and isinstance(part, exp.Cast) and part.to.this in TEXT:
+            # CAST(n AS VARCHAR) in a CONCAT is n made text, as the part's
+            # own conversion makes it and the reader reads it back.
+            return f"{TEXT_PART} {self.operand(part.this)}"
         text = self.operand(part)
         if isinstance(part, (exp.Upper, exp.Lower, exp.Trim, exp.Substring)) or (
             isinstance(part, exp.Cast) and part.to.this in TEXT
@@ -1884,8 +1892,20 @@ class QGenerator(Generator):
         while node.this is None and isinstance(unparen(default), (exp.Case, exp.Nullif, exp.If)):
             if not isinstance(unparen(default), exp.Case):
                 default = as_case(unparen(default))
-            if default.this is not None:
-                break
+            if unparen(default).this is not None:
+                # CASE o WHEN 1 ...: CASE WHEN o = 1 ..., as q writes and the
+                # reader reads it.
+                simple = unparen(default)
+                default = exp.Case(
+                    ifs=[
+                        exp.If(
+                            this=exp.EQ(this=simple.this.copy(), expression=w.this.copy()),
+                            true=w.args["true"].copy(),
+                        )
+                        for w in simple.args["ifs"]
+                    ],
+                    default=simple.args.get("default"),
+                )
             # CASE ... ELSE CASE WHEN ... END END is one CASE, as the reader
             # reads ?[c;a;?[d;b;e]] back: written as that one, so it settles.
             inner = unparen(default)
@@ -2553,9 +2573,13 @@ def deep(rewrite):
     visit the children of a replacement (x IN (COALESCE(o, NULL), 1) made
     x = COALESCE(o, NULL) OR x = 1, whose COALESCE was never folded)."""
 
-    def go(node: exp.Expr) -> exp.Expr:
+    def go(node: exp.Expr, depth: int = 0) -> exp.Expr:
         new = rewrite(node)
         if new is not node and isinstance(new, exp.Expr):
+            if depth < 16:
+                again = go(new, depth + 1)  # NOT NOT NOT TRUE: the result too
+                if again is not new:
+                    return again
             for child in list(new.iter_expressions()):
                 done = child.transform(go, copy=False)
                 if done is not child:

@@ -144,6 +144,15 @@ QUERIES = [
     "SELECT s, s LIKE '%' AS a, s NOT LIKE '' AS b FROM t",
     "SELECT v, NOT (ABS(v) IS NOT DISTINCT FROM v) AS c FROM u",
     "SELECT n, o FROM t WHERE n IN (COALESCE(o - o, NULL), 1)",
+    # GROUPS from UNBOUNDED PRECEDING takes the current row's peers; a
+    # running COUNT; nested simple CASE and NULLIF.
+    "SELECT n, SUM(o) OVER (ORDER BY n GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"
+    " AS c FROM t",
+    "SELECT n, COUNT(o) OVER (ORDER BY n ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"
+    " AS c FROM t",
+    "SELECT n, CASE n WHEN 1 THEN 2 ELSE CASE o WHEN 3 THEN 4 END END AS c FROM t",
+    "SELECT n, NULLIF(NULLIF(n, 1), 2) AS c FROM t",
+    "SELECT n FROM t WHERE (n) IS NULL OR NOT (n > 1 AND o < 2)",
 ]
 
 ONE_WAY: set[str] = set()

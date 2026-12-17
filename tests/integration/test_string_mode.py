@@ -149,6 +149,9 @@ QUERIES = [
     "SELECT a FROM s WHERE 'b' IS DISTINCT FROM SUBSTRING('Ab', 2)",
     "SELECT a, NULLIF('abc', 'z') IS NOT DISTINCT FROM UPPER(w) AS x FROM s",
     "SELECT a, w || NULLIF('a', v) AS x, LEFT(NULL, 2) || w AS y FROM s",
+    # A select of constants only keeps each string whole; || of a cast.
+    "SELECT 'Ab' AS x, 'a' AS y FROM s",
+    "SELECT a, 'b' || CAST(-a AS VARCHAR) AS x, w || CAST(a AS VARCHAR) AS y FROM s",
 ]
 
 

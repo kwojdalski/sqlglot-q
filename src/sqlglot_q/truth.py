@@ -204,7 +204,7 @@ def unknown(gen: QGenerator, node: exp.Expr) -> str:
         return unknown(gen, node.this)
     if type(node) in NEGATED:
         # A comparison is unknown exactly where a side is null.
-        tests = [gen.is_null(gen.operand(s)) for s in (node.this, node.expression) if nullable(s)]
+        tests = [gen.is_null(gen.sql(s)) for s in (node.this, node.expression) if nullable(s)]
         return tests[0] if len(tests) == 1 else "|".join(f"({t})" for t in tests)
     return f"not (({holds(gen, node)})|({fails(gen, node)}))"
 

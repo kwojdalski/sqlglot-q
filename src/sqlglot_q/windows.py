@@ -389,10 +389,13 @@ def frame_of(spec: exp.WindowSpec | None, has_order: bool):
         # A frame reaching ahead, or ending before the current row: each
         # row's slice, a and b rows off it.
         return ("frame", offset(start, start_side), offset(end, end_side))
+    if kind == "GROUPS" and not (start == "UNBOUNDED" and start_side == "PRECEDING"):
+        raise Refused("a GROUPS frame is translated from UNBOUNDED PRECEDING")
     if start == "UNBOUNDED" and start_side == "PRECEDING":
         if not has_order:
             return "whole"
-        return "range" if kind == "RANGE" else "rows"
+        # GROUPS to the current row ends, as RANGE does, at its last peer.
+        return "rows" if kind == "ROWS" else "range"
     if kind == "ROWS" and isinstance(start, exp.Literal) and start_side == "PRECEDING":
         return int(start.name) + 1
     if kind == "ROWS" and (start == "CURRENT ROW" or start_side == "FOLLOWING"):

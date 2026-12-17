@@ -109,6 +109,7 @@ from sqlglot_q.generator import (
     TYPES,
     UNIX_SCALES,
     UNIX_TIME,
+    deep,
     maybe_null,
 )
 from sqlglot_q.temporal import CASTS as PART_CASTS
@@ -440,7 +441,8 @@ class Statement:
                 # 1+n>2 is 1 or 2 in q, a boolean being 0 or 1; SQL refuses
                 # arithmetic on a boolean.
                 self.fail("arithmetic on a boolean has no SQL form here")
-        node = node.transform(literal).transform(null_comparison).transform(tidy)
+        # deep: a node a rewrite makes is rewritten inside too.
+        node = node.transform(deep(literal)).transform(null_comparison).transform(deep(tidy))
         node = canonical(faithful(filtered_aggregates(node)))
         for found in node.find_all(exp.Intersect, exp.Except):
             if found.meta.get("q_bare"):
@@ -764,6 +766,8 @@ class Statement:
         if word == "sums" and not isinstance(arg, QCall):
             # q's sums of a leading run of nulls is 0; SQL's running SUM, NULL.
             running = QCall(this=arg, fn="sums")
+            if isinstance(arg, exp.Not) and isinstance(arg.this, exp.Is):
+                return running  # sums not null x: a running COUNT, never NULL
             return exp.Coalesce(this=running, expressions=[exp.Literal.number(0)])
         if word in WINDOW_MONADS or word == "asc":
             return QCall(this=arg, fn=word)
@@ -3297,8 +3301,8 @@ def dpipe_of(cond, then, other):
                 exp.DataType.Type.TEXT,
                 exp.DataType.Type.VARCHAR,
             ):
-                casts[repr(guard.this)] = guard  # read bare inside the join
-                guard = guard.this
+                casts[repr(bare(guard.this))] = guard  # read bare inside the join
+                guard = bare(guard.this)
             guards.append(guard)
         else:
             return None
@@ -3313,7 +3317,7 @@ def dpipe_of(cond, then, other):
     if sorted(map(repr, guards)) != sorted(map(repr, columns)):
         return None
     # || does not cast its parts as CONCAT does: the guard's CAST stays.
-    parts = [casts.get(repr(p), p) for p in other.expressions]
+    parts = [casts.get(repr(bare(p)), p) for p in other.expressions]
     node = parts[0]
     for p in parts[1:]:
         node = exp.DPipe(this=node, expression=p, safe=True)
