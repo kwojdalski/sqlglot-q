@@ -1358,3 +1358,7 @@ class TestNinthSweepAggregates(unittest.TestCase):
             self.q("SELECT n > 1 AS k FROM t UNION ALL SELECT o > 1 FROM t"),
             "(select k:n>1 from t),(select k:o>1 from t)",
         )
+
+    def test_count_distinct_of_several_with_a_condition(self):
+        back = self.settles("SELECT COUNT(DISTINCT g, n > 1) AS c FROM t")
+        self.assertIn("CASE WHEN n IS NULL THEN NULL", back)

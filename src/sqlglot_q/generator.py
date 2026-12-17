@@ -796,6 +796,21 @@ class QGenerator(Generator):
             if (
                 isinstance(node, exp.Count)
                 and isinstance(node.this, exp.Distinct)
+                and len(node.this.expressions) > 1
+                and any(three_valued(unparen(e)) for e in node.this.expressions)
+            ):
+                # COUNT(DISTINCT g, n > 1) skips a row with any part unknown:
+                # the condition as an integer, null there.
+                parts = [
+                    exp.Cast(this=unparen(e).copy(), to=exp.DataType.build("INT"))
+                    if three_valued(unparen(e))
+                    else e.copy()
+                    for e in node.this.expressions
+                ]
+                return exp.Count(this=exp.Distinct(expressions=parts))
+            if (
+                isinstance(node, exp.Count)
+                and isinstance(node.this, exp.Distinct)
                 and len(node.this.expressions) == 1
                 and three_valued(unparen(node.this.expressions[0]))
             ):
