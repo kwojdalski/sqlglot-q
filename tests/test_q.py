@@ -142,18 +142,21 @@ class TestSelect(Validator):
 
     def test_joins(self):
         self.validate(
-            "SELECT * FROM t JOIN u ON t.k = u.k",
+            "SELECT * FROM t JOIN u USING (k)",
             "select from ej[`k;(select from t where not null k);u]",
         )
+        # SQL's * has t.k and u.k; the joined q table has one k.
+        self.refuses("SELECT * FROM t JOIN u ON t.k = u.k", "has both k columns")
         self.validate(
             "SELECT * FROM t JOIN u USING (k, j)",
             "select from ej[`k`j;(select from t where not null k, not null j);u]",
         )
         self.validate(
-            "SELECT * FROM t LEFT JOIN u ON t.k = u.k",
+            "SELECT * FROM t LEFT JOIN u USING (k)",
             "select from {k:(),x;ej[k;y;z] uj y where not (k#y) in k#z}"
             "[`k;t;(select from u where not null k)]",
         )
+        self.refuses("SELECT * FROM t LEFT JOIN u ON t.k = u.k", "has both k columns")
         self.validate("SELECT * FROM t CROSS JOIN u", "select from t cross u")
 
     def test_subqueries(self):
@@ -286,7 +289,14 @@ class TestTemporal(Validator):
     def test_asof_join_is_aj(self):
         q = "select from aj[`sym`time;t;`sym`time xasc q]"
         self.validate("SELECT * FROM t ASOF LEFT JOIN q USING (sym, time)", q)
-        self.validate("SELECT * FROM t ASOF LEFT JOIN q ON t.sym = q.sym AND t.time >= q.time", q)
+        self.validate(
+            "SELECT t.sym, t.time, px FROM t ASOF LEFT JOIN q"
+            " ON t.sym = q.sym AND t.time >= q.time",
+            "select sym, time, px from aj[`sym`time;t;`sym`time xasc q]",
+        )
+        self.refuses(
+            "SELECT * FROM t ASOF LEFT JOIN q ON t.sym = q.sym AND t.time >= q.time", "both sym"
+        )
         self.refuses("SELECT * FROM t ASOF JOIN q USING (sym, time)", "ASOF LEFT JOIN")
 
 

@@ -207,6 +207,13 @@ def ambiguous(gen: QGenerator, node: exp.Select) -> str | None:
             if isinstance(c, exp.EQ) and all(isinstance(x, exp.Column) for x in c.flatten()):
                 if c.this.name == c.expression.name:
                     same.append(c.this.name)
+                    if any(isinstance(e, exp.Star) for e in node.expressions):
+                        # SELECT * of ON t.k = u.k has both k columns, where
+                        # USING (k) has one.
+                        return gen.refuse(
+                            f"SELECT * of a join ON {c.sql()} has both {c.this.name} columns;"
+                            f" the joined q table has one. Join USING ({c.this.name})"
+                        )
         if side == "LEFT":
             nullable |= {(join.this.alias_or_name, k) for k in same}
         elif side == "RIGHT":
