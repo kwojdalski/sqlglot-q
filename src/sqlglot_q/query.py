@@ -683,7 +683,9 @@ def grouped(
     if not reorder and condition is None:
         return inner, names
     picked = "" if not reorder else " " + ", ".join(gen.name(n) for n in names)
-    filt = f" where {gen.condition(condition)}" if condition is not None else ""
+    # The having filters the grouped table as a WHERE would, and reads back
+    # as one: its top-level AND a where list too.
+    filt = gen.where(exp.Where(this=condition)) if condition is not None else ""
     return f"select{picked} from ({inner}){filt}", names
 
 

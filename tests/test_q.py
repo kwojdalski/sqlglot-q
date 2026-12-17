@@ -1674,3 +1674,12 @@ class TestNinthSweepAggregates(unittest.TestCase):
         back = self.read(self.q(sql))
         self.assertEqual(back, "SELECT t.g, u.v FROM t JOIN u ON (t.o = u.v) AND (t.g = u.g)")
         self.assertEqual(self.read(self.q(back)), back)
+
+    def test_having_and_is_a_where_list(self):
+        sql = "SELECT g, MAX(x) AS m FROM t GROUP BY g HAVING MIN(o) < 3 AND MAX(x) > 0"
+        self.assertEqual(
+            self.q(sql),
+            "select g, m from (0!select m:last asc x, h0:first asc {x where not null x} o by g"
+            " from t) where (not null h0)&h0<3, m>0",
+        )
+        self.settles(sql)
