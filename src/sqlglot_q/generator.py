@@ -2161,6 +2161,8 @@ class QGenerator(Generator):
             # UNION ALL BY NAME: q's uj, the columns matched by name.
             both = f"{self.operand_query(node.this)} uj {self.operand_query(node.expression)}"
             return limited(self, node, both)
+        if node.args.get("distinct"):
+            self.unknown_rows(node)
         both = f"{self.operand_query(node.this)},{self.operand_query(aligned(node))}"
         text = both if not node.args.get("distinct") else f"distinct {both}"
         # ORDER BY and LIMIT after a UNION belong to the union, and name the
@@ -2193,6 +2195,7 @@ class QGenerator(Generator):
                 text = sort(terms, text, self)
             return limited(self, node, text)
 
+        self.unknown_rows(node)
         if not node.args.get("distinct"):
             word = INTERSECT_ALL if word == "inter" else EXCEPT_ALL
             left, right = self.operand_query(node.this), self.operand_query(aligned(node))
@@ -2201,6 +2204,26 @@ class QGenerator(Generator):
         # SQL's set operations; q's except and inter compare whole rows.
         left, right = self.operand_query(node.this), self.operand_query(aligned(node))
         return ordered(f"distinct {left} {word} {right}")
+
+    def unknown_rows(self, node: exp.Expr) -> None:
+        """UNION, INTERSECT and EXCEPT match rows, a NULL with a NULL: a
+        condition that can be unknown is NULL on some, which q's boolean
+        would match with its false ones."""
+        from sqlglot_q.truth import three_valued
+
+        for side in (node.this, node.expression):
+            while isinstance(side, exp.Subquery):
+                side = side.this
+            if isinstance(side, exp.SetOperation):
+                self.unknown_rows(side)
+            elif isinstance(side, exp.Select) and any(
+                three_valued(unalias(i)) for i in side.expressions
+            ):
+                self.refuse(
+                    "UNION, INTERSECT and EXCEPT of a condition that can be unknown"
+                    " have no q translation"
+                )
+                return
 
     def intersect_sql(self, node: exp.Intersect) -> str:
         return self.set_operation(node, "inter")

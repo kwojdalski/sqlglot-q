@@ -1345,3 +1345,16 @@ class TestNinthSweepAggregates(unittest.TestCase):
             "SELECT DISTINCT COALESCE(x > n, FALSE) OR ((n IS NULL) AND (NOT x IS NULL)) AS k"
             " FROM t",
         )
+
+    def test_set_operations_of_a_condition_are_refused(self):
+        for sql in (
+            "SELECT n > 1 AS k FROM t UNION SELECT o > 1 FROM t",
+            "SELECT n > 1 AS k FROM t INTERSECT SELECT x > 1 FROM t",
+            "SELECT n > 1 AS k FROM t EXCEPT ALL SELECT o > 5 FROM t",
+        ):
+            with self.assertRaises(UnsupportedError):
+                sqlglot.transpile(sql, write="q", unsupported_level=ErrorLevel.RAISE)
+        self.assertEqual(
+            self.q("SELECT n > 1 AS k FROM t UNION ALL SELECT o > 1 FROM t"),
+            "(select k:n>1 from t),(select k:o>1 from t)",
+        )
