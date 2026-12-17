@@ -1467,3 +1467,9 @@ class TestNinthSweepAggregates(unittest.TestCase):
         self.assertIn("(type x)${f:floor x+0.5;f-(x=f-0.5)&1=f mod 2} y", q1)
         self.assertIn("o:(type o)$2.5", q1)
         self.assertEqual(self.read(q1), "UPDATE t SET n = x, o = 2.5")
+
+    def test_a_constant_is_true_folds(self):
+        self.assertEqual(
+            self.q("SELECT CAST((FALSE) IS TRUE AS INT) AS c FROM t"),
+            self.q("SELECT CAST(FALSE AS INT) AS c FROM t"),
+        )

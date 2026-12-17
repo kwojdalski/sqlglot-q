@@ -671,6 +671,13 @@ class QGenerator(Generator):
                 )
             ):
                 return exp.false()  # NULL IS TRUE, NULL IS FALSE: neither
+            if (
+                isinstance(node, exp.Is)
+                and isinstance(node.expression, exp.Boolean)
+                and isinstance(unparen(node.this), exp.Boolean)
+            ):
+                # FALSE IS TRUE: a constant, as the reader reads q's 0b back.
+                return exp.Boolean(this=unparen(node.this).this == node.expression.this)
             inner = unknowns(unparen(node.this)) if isinstance(node, exp.Not) else None
             if inner is not None and (
                 null_condition(inner) or isinstance(inner, exp.Null) or null_cast(inner)
