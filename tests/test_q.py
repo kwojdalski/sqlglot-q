@@ -1634,3 +1634,9 @@ class TestNinthSweepAggregates(unittest.TestCase):
         self.assertEqual(
             self.q("SELECT a FROM u WHERE COALESCE(1 > 2, TRUE)"), "select a from u where 1>2"
         )
+
+    def test_set_to_null_reads_back_as_an_assignment(self):
+        self.assertEqual(
+            self.read(self.q("UPDATE t SET n = NULL WHERE n < 2")),
+            "UPDATE t SET n = NULL WHERE n < 2",
+        )

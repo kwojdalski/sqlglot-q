@@ -117,6 +117,7 @@ STATEMENTS = [
     ("UPDATE t SET a = c, d = 2.5 WHERE a > 1", "SELECT a, d FROM t"),
     ("UPDATE t SET c = 0, d = a WHERE a > 4", "SELECT a, c, d FROM t"),
     ("DELETE FROM t WHERE b = 'x'", "SELECT a FROM t"),
+    ("UPDATE t SET d = NULL WHERE a > 4", "SELECT a, d FROM t"),
 ]
 
 

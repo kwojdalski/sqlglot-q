@@ -229,6 +229,8 @@ def null_comparison(node: exp.Expr) -> exp.Expr:
         return test if isinstance(node, exp.NullSafeEQ) else exp.Not(this=test)
     if type(node) not in AGAINST_NULL:
         return node
+    if isinstance(node.parent, exp.Update) and node.arg_key == "expressions":
+        return node  # SET n = NULL is an assignment, not a comparison
     x, other = node.this, node.expression
     kind = type(node)
     if isinstance(x, exp.Null) and not isinstance(other, exp.Null):
