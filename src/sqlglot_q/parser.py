@@ -2534,6 +2534,13 @@ def source_table(parser: Statement, source: exp.Expr) -> tuple[exp.Expr, list[ex
             join = exp.Join(
                 this=right, using=using, side=side or None, method=source.args.get("method")
             )
+            query = right.this if isinstance(right, exp.Subquery) else None
+            if not side and isinstance(query, exp.Select) and not query.is_star:
+                # ej/ij take the right side's columns: n of (select g, n:v
+                # from u) is that side's, whether or not the left has an n.
+                theirs = [n for n in query.named_selects if n not in keys]
+                if theirs:
+                    left.meta["drops"] = [*(left.meta.get("drops") or []), *theirs]
         return left, [*joins, join]
     if is_query(source):
         return exp.Subquery(this=source), []

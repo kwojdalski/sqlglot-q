@@ -1716,3 +1716,11 @@ class TestNinthSweepAggregates(unittest.TestCase):
         self.assertEqual(
             self.q("SELECT NOT ((n IS DISTINCT FROM 1) IS TRUE) AS c FROM t"), "select c:n=1 from t"
         )
+
+    def test_an_inner_joins_right_side_column_is_that_sides(self):
+        # ej/ij take the right side's columns: n here is u's v, not t's n.
+        sql = self.read("select g, n from ej[`g;t;(select g, n:v from u)]")
+        self.assertEqual(
+            sql, "SELECT g, q_s1.n FROM t JOIN (SELECT g, v AS n FROM u) AS q_s1 USING (g)"
+        )
+        self.assertEqual(self.read(self.q(sql)), sql)

@@ -304,6 +304,8 @@ READ_RUN = [
     "select from t where not (7>n)&g=`a",
     "select o, c:`long$3.5 within (?[3.5>=2i;3.5;-1];4.5) from t",
     "select o from t where `boolean$n",
+    # ej's columns are its right side's: n is u's v, though t has an n.
+    "select g, n from ej[`g;t;(select g, n:v from u)]",
     "select from t where not 7 within (neg 0N;n)",
     "select a0:sum o where not 3.5>=-1 from t",
     "select o from t where not (2i<1)|null 0n",
