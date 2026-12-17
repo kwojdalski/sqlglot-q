@@ -203,6 +203,9 @@ QUERIES = [
     "SELECT w FROM t2 WHERE NOT (COALESCE(STARTS_WITH('x_y', 'a'), FALSE))",
     "SELECT a.g, b.v FROM t a JOIN u b ON a.o = b.v AND a.g = b.g",
     "SELECT g, MAX(x) AS m FROM t GROUP BY g HAVING MIN(o) < 3 AND MAX(x) > 0",
+    "SELECT g, n FROM t WHERE CAST(n AS BOOLEAN)",
+    "SELECT g, CASE WHEN CAST(n AS BOOLEAN) THEN 1 ELSE 0 END AS c FROM t",
+    "SELECT COUNT(*) FILTER (WHERE CAST(n AS BOOLEAN)) AS c FROM t",
 ]
 
 ONE_WAY: set[str] = set()

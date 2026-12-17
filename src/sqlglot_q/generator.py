@@ -887,6 +887,7 @@ class QGenerator(Generator):
             .preprocess(expression)
             # NOT TRUE first, so COALESCE(NOT TRUE, FALSE) folds as a literal.
             .transform(deep(not_literal), copy=False)
+            .transform(deep(boolean_cast), copy=False)
             .transform(deep(unknowns), copy=False)
             .transform(deep(fold_not), copy=False)
         )
@@ -2866,6 +2867,25 @@ def deep(rewrite):
         return new
 
     return go
+
+
+def boolean_cast(node: exp.Expr) -> exp.Expr:
+    """CAST(n AS BOOLEAN) of a value that can be null is n <> 0: NULL where n
+    is. q's `boolean$0N is 1b, a long null being no zero, so `boolean$n
+    would keep the null rows a WHERE drops; n<>0 is guarded as any
+    comparison is. (A condition cast is itself; a literal casts as one.)"""
+    from sqlglot_q.truth import nullable
+
+    if not (isinstance(node, exp.Cast) and node.to.this == exp.DataType.Type.BOOLEAN):
+        return node
+    value = unparen(node.this)
+    if (
+        isinstance(value, (exp.Null, exp.Literal, exp.Boolean))
+        or condition_like(value)
+        or not nullable(value)
+    ):
+        return node
+    return exp.Paren(this=exp.NEQ(this=node.this.copy(), expression=exp.Literal.number(0)))
 
 
 def not_literal(node: exp.Expr) -> exp.Expr:

@@ -1683,3 +1683,19 @@ class TestNinthSweepAggregates(unittest.TestCase):
             " from t) where (not null h0)&h0<3, m>0",
         )
         self.settles(sql)
+
+    def test_a_boolean_cast_of_a_nullable_value_is_unknown_on_null(self):
+        # `boolean$0N is 1b: q would keep the null rows SQL's WHERE drops.
+        self.assertEqual(
+            self.q("SELECT g, n FROM t WHERE CAST(n AS BOOLEAN)"),
+            "select g, n from t where (not null n)&n<>0",
+        )
+        self.assertEqual(
+            self.q("SELECT g, CASE WHEN CAST(n AS BOOLEAN) THEN 1 ELSE 0 END AS c FROM t"),
+            "select g, c:?[(not null n)&n<>0;1;0] from t",
+        )
+        self.assertEqual(
+            self.q("SELECT CAST(1 AS BOOLEAN) AS c FROM t"),
+            "select c:{(count x)#y}[i;`boolean$1] from t",
+        )
+        self.settles("SELECT COUNT(*) FILTER (WHERE CAST(n AS BOOLEAN)) AS c FROM t")
