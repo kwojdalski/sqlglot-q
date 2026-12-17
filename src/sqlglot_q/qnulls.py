@@ -97,10 +97,14 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
         return type(node)(
             this=faithful(node.this, filter), expression=faithful(node.expression, filter)
         )
+    if filter:
+        unguarded_in(node)
     if isinstance(node, exp.Not):
         inner = node.this
         while isinstance(inner, exp.Paren):
             inner = inner.this
+        if filter:
+            unguarded_in(inner)
         # Where q keeps rows on it: as a value, two nullable sides are the
         # select list's convention, the comparison as it is.
         if filter and within_nullable(inner, False, negated=True):
@@ -228,6 +232,31 @@ def null_comparison(node: exp.Expr) -> exp.Expr:
     # with a null are read here.
     test = exp.Is(this=x.copy().transform(null_comparison), expression=exp.Null())
     return test if result == "null" else exp.Not(this=test)
+
+
+def unguarded_in(node: exp.Expr) -> None:
+    """x in exec c from s kept as a filter: q's in finds a null x among c's
+    nulls, where SQL's x IN (SELECT c ...) never holds on a null x, and NOT
+    IN never on c's nulls. The generator guards both; unguarded it has no
+    SQL condition here."""
+    from sqlglot.errors import ParseError
+
+    from sqlglot_q.generator import null_free
+
+    node = unparen_(node)
+    query = node.args.get("query") if isinstance(node, exp.In) else None
+    if (
+        query is not None
+        and not node.meta.get("guarded")
+        and not isinstance(node.this, exp.Tuple)
+        and nullable(node.this)
+        and not null_free(query)
+    ):
+        raise ParseError(
+            "q: in of a value that can be null, among a column that can hold"
+            " nulls, matches null with null where SQL's IN does not: guard it"
+            " with (not null x)&"
+        )
 
 
 def unparen_(node: exp.Expr) -> exp.Expr:

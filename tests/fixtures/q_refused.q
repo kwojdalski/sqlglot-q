@@ -34,3 +34,6 @@ select from cd where fnm in z
 / refused: q reads right to left, so this is size=(1 and side=0), and on a
 / number "and" is min: not SQL's size = 1 AND side = 0
 select from trades where size=1 and side=0
+/ refused: q's in finds a null n among a's nulls (0N in 10 0N is 1b), where
+/ SQL's n IN (SELECT a ...) never holds on a null: guard it, (not null n)&
+select from t where n in exec a from t2

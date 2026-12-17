@@ -1279,3 +1279,21 @@ class TestNinthSweepAggregates(unittest.TestCase):
             self.read("select from t where not (0N>7)|n>1"),
             "SELECT * FROM t WHERE TRUE AND (NOT COALESCE(n > 1, FALSE))",
         )
+
+    def test_unguarded_in_of_a_nullable_subquery_is_refused_in_a_filter(self):
+        # q's 0N in 10 20 0N is 1b; SQL's NULL IN (..., NULL) never holds.
+        for q in (
+            "select from t where n in exec a from t2",
+            "select from t where not n in exec a from t2",
+        ):
+            with self.assertRaises(sqlglot.errors.ParseError):
+                self.read(q)
+        # The generator's guarded forms read as before.
+        self.assertEqual(
+            self.read(self.q("SELECT * FROM t WHERE n IN (SELECT a FROM t2)")),
+            "SELECT * FROM t WHERE n IN (SELECT a FROM t2)",
+        )
+        self.assertEqual(
+            self.read("select from t where n in exec a from t2 where not null a"),
+            "SELECT * FROM t WHERE n IN (SELECT a FROM t2 WHERE NOT a IS NULL)",
+        )
