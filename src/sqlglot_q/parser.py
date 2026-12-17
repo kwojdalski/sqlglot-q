@@ -725,8 +725,18 @@ class Statement:
             return aggregate(exp.Min, arg.this)
         if word == "last" and isinstance(arg, TextOrder) and not arg.args.get("nonnull"):
             return aggregate(exp.Max, arg.this)
-        if word == "first" and isinstance(bare(arg), exp.Column):
-            return QCall(this=arg, fn="first")  # FIRST_VALUE, in a window stage
+        if word == "first" and (
+            isinstance(bare(arg), exp.Column)
+            or (
+                isinstance(bare(arg), (exp.Binary, exp.Unary, exp.Case, exp.Func))
+                and not isinstance(bare(arg), exp.AggFunc)
+                and bare(arg).find(exp.Column)
+                and not bare(arg).find(exp.AggFunc, exp.Select, exp.Subquery, QCall, Index)
+            )
+        ):
+            # FIRST_VALUE, in a window stage: first (x+1) is in the stage's
+            # sort as first x is.
+            return QCall(this=arg, fn="first")
         if word == "first" and isinstance(arg, QCall) and arg.args["fn"] == "asc":
             inner = arg.this
             if isinstance(inner, NonNull):

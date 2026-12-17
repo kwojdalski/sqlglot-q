@@ -731,6 +731,50 @@ class QGenerator(Generator):
                 else:
                     known = exp.Not(this=exp.Is(this=node.this.copy(), expression=exp.Null()))
                 return exp.Filter(this=exp.Count(this=exp.Star()), expression=exp.Where(this=known))
+            value = node.this if isinstance(node, (exp.Min, exp.Max)) else None
+            if isinstance(value, exp.Distinct) and len(value.expressions) == 1:
+                value = value.expressions[0]  # MAX(DISTINCT c) is MAX(c)
+            if value is not None and three_valued(unparen(value)):
+                # MIN(n > 1) skips the unknowns, where q's boolean has 0b:
+                # min of booleans is BOOL_AND, which reads them as unknown.
+                kind = exp.LogicalAnd if isinstance(node, exp.Min) else exp.LogicalOr
+                return kind(this=unparen(value).copy())
+            decides = (
+                node.this
+                if isinstance(node, (exp.Mode, exp.AnyValue))
+                else node.expression
+                if isinstance(node, (exp.ArgMin, exp.ArgMax))
+                else None
+            )
+            if (
+                decides is not None
+                and three_valued(unparen(decides))
+                and not isinstance(node.parent, (exp.Filter, exp.Window))
+            ):
+                # MODE(n > 1), ANY_VALUE(n > 1) and ARG_MIN(g, n > 1) skip the
+                # rows where it is unknown; q's boolean has them as 0b.
+                sides = unknown_sides(unparen(decides))
+                known = (
+                    exp.and_(
+                        *[
+                            exp.Not(this=exp.Is(this=x.copy(), expression=exp.Null()))
+                            for x in sides
+                        ],
+                        copy=False,
+                    )
+                    if sides
+                    else exp.Not(this=exp.Is(this=unparen(decides).copy(), expression=exp.Null()))
+                )
+                return exp.Filter(this=node.copy(), expression=exp.Where(this=known))
+            if (
+                isinstance(node, exp.Count)
+                and isinstance(node.parent, (exp.Filter, exp.Window))
+                and three_valued(unparen(node.this))
+            ):
+                # COUNT(n > 1) OVER (...): as an integer the unknown is 0N,
+                # which count skips, where q's boolean would be 0b.
+                value = exp.Cast(this=unparen(node.this).copy(), to=exp.DataType.build("INT"))
+                return exp.Count(this=value)
             if (
                 isinstance(node, exp.Count)
                 and isinstance(node.this, exp.Distinct)
@@ -1761,6 +1805,17 @@ class QGenerator(Generator):
             # CAST(1.23456 AS DECIMAL) is 1.235: rounded to its scale (3 by
             # default), where q's float keeps every digit.
             return self.refuse("CAST to DECIMAL rounds to its scale: q has no decimal type")
+        from sqlglot_q.truth import null_condition, three_valued
+
+        if kind in TEXT and three_valued(node.this) and not null_condition(node.this):
+            # CAST(n > 1 AS VARCHAR) is NULL where n is, not 'false'.
+            p = node.this
+            known = exp.Coalesce(this=p.copy(), expressions=[exp.false()])
+            case = exp.Case(
+                ifs=[exp.If(this=exp.Is(this=p.copy(), expression=exp.Null()), true=exp.Null())],
+                default=exp.Cast(this=known, to=node.to.copy()),
+            )
+            return self.sql(case)
         arg = self.operand(node.this)
         if kind in TEXT:
             return f"`${TEXT_OF} {arg}" if self.symbols else f"{TEXT_OF} {arg}"
@@ -3046,6 +3101,7 @@ QGenerator.TRANSFORMS = {
     exp.IgnoreNulls: lambda self, node: (
         self.sql(node.this)
         if isinstance(node.this, exp.AnyValue)
+        or (isinstance(node.this, exp.Filter) and isinstance(node.this.this, exp.AnyValue))
         else self.refuse("IGNORE NULLS is translated for ANY_VALUE only")
     ),
 }

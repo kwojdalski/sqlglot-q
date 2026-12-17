@@ -161,6 +161,14 @@ QUERIES = [
     "SELECT g, s, g || s AS a, CONCAT(g, s) AS b FROM t",
     "SELECT n, CAST(0 BETWEEN 0 AND n AS INT) AS c FROM t",
     "SELECT n, CAST(UPPER('ab') <> 'x' AS INT) AS a, CAST('Ab' ILIKE 'A%' AS INT) AS b FROM t",
+    # Aggregates and windows of a condition skip its unknowns.
+    "SELECT MIN(n > 1) AS a, MAX(n > 1) AS b, MAX(DISTINCT n > 1) AS c FROM t",
+    "SELECT g, MIN(x > 1) AS a, MAX(x > 1) AS b FROM t GROUP BY g",
+    "SELECT n, MIN(n > 1) OVER (PARTITION BY g) AS a, COUNT(n > 1) OVER (PARTITION BY g) AS b"
+    " FROM t",
+    "SELECT COUNT(n > 1) FILTER (WHERE o > 1) AS c FROM t",
+    "SELECT MODE(n > 1) AS a, ANY_VALUE(n > 1) AS b, ARG_MIN(g, n > 1) AS c FROM t",
+    "SELECT n, FIRST_VALUE(x + 1) OVER (ORDER BY n) AS a, CAST(n > 1 AS VARCHAR) AS b FROM t",
 ]
 
 ONE_WAY: set[str] = set()

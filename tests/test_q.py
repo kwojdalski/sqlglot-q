@@ -1175,3 +1175,66 @@ class TestNinthSweep(unittest.TestCase):
             "SELECT * FROM t WHERE NOT CAST(COALESCE(x BETWEEN CEIL(1) AND (n + 7), FALSE)"
             " AS BIGINT)",
         )
+
+
+class TestNinthSweepAggregates(unittest.TestCase):
+    """Aggregates over a condition skip the rows where it is unknown; q's
+    boolean has them as 0b."""
+
+    def q(self, sql: str) -> str:
+        return sqlglot.transpile(sql, write="q")[0]
+
+    def read(self, q: str) -> str:
+        return sqlglot.parse_one(q, read="q").sql()
+
+    def settles(self, sql: str) -> str:
+        q1 = self.q(sql)
+        back = self.read(q1)
+        self.assertEqual(self.q(back), q1)
+        return back
+
+    def test_first_of_an_expression_keeps_the_stage_sort(self):
+        self.assertEqual(
+            self.read("select c from (update c:first (x+1) from (`n xasc t))"),
+            "SELECT FIRST_VALUE(x + 1) OVER (ORDER BY n ASC) AS c FROM t",
+        )
+        self.assertEqual(
+            self.read("select c:first (x+1) from t"), "SELECT FIRST(x + 1) AS c FROM t"
+        )
+
+    def test_min_and_max_of_a_condition_are_bool_and_or(self):
+        self.assertEqual(
+            self.settles("SELECT MIN(n > 1) AS c FROM t"), "SELECT LOGICAL_AND(n > 1) AS c FROM t"
+        )
+        self.assertEqual(
+            self.settles("SELECT MAX(DISTINCT n > 1) AS c FROM t"),
+            "SELECT LOGICAL_OR(n > 1) AS c FROM t",
+        )
+
+    def test_windowed_and_filtered_count_of_a_condition(self):
+        for sql in (
+            "SELECT COUNT(n > 1) OVER (PARTITION BY g) AS c FROM t",
+            "SELECT COUNT(n > 1) FILTER (WHERE o > 1) AS c FROM t",
+        ):
+            self.assertIn("CAST(COALESCE(n > 1, FALSE) AS INT)", self.read(self.q(sql)))
+
+    def test_mode_any_value_and_arg_min_skip_unknowns(self):
+        self.assertEqual(
+            self.settles("SELECT MODE(n > 1) AS c FROM t"),
+            "SELECT MODE(COALESCE(n > 1, FALSE)) FILTER(WHERE NOT n IS NULL) AS c FROM t",
+        )
+        self.assertEqual(
+            self.settles("SELECT ANY_VALUE(n > 1) AS c FROM t"),
+            "SELECT ANY_VALUE(COALESCE(n > 1, FALSE)) FILTER(WHERE NOT n IS NULL) AS c FROM t",
+        )
+        self.assertEqual(
+            self.settles("SELECT ARG_MIN(g, n > 1) AS c FROM t"),
+            "SELECT ARG_MIN(g, COALESCE(n > 1, FALSE)) FILTER(WHERE NOT n IS NULL) AS c FROM t",
+        )
+
+    def test_text_cast_of_a_condition_is_null_where_unknown(self):
+        self.assertEqual(
+            self.settles("SELECT CAST(n > 1 AS VARCHAR) AS c FROM t"),
+            "SELECT CASE WHEN n IS NULL THEN NULL"
+            " ELSE CAST(COALESCE(n > 1, FALSE) AS VARCHAR) END AS c FROM t",
+        )
