@@ -2489,6 +2489,10 @@ def source_table(parser: Statement, source: exp.Expr) -> tuple[exp.Expr, list[ex
             lname, rname = left.alias_or_name, right.alias_or_name
             if not (lname and rname) or set(renamed) - set(keys):
                 parser.fail("a renamed join side is read between two named tables")
+            if joins:
+                # After a join the key is any joined table's: q's join has
+                # one column of the name.
+                lname = None
             conds = [
                 exp.EQ(
                     this=exp.column(k, table=lname),

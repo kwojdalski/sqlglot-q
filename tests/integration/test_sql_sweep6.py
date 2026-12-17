@@ -185,6 +185,7 @@ QUERIES = [
     "SELECT CAST(1.5 + 1 AS BIGINT) AS a, CAST(1.5e0 + 1 AS BIGINT) AS b,"
     " CAST(o * 2.5e0 AS INT) AS c FROM t",
     "SELECT t.g, u.v, t2.w FROM t JOIN u ON t.g = u.g JOIN t2 ON t.o = t2.w",
+    "SELECT t.g, u.v, t2.w FROM t JOIN u ON t.g = u.g JOIN t2 ON u.v = t2.a",
 ]
 
 ONE_WAY: set[str] = set()

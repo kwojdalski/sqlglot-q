@@ -1477,5 +1477,11 @@ class TestNinthSweepAggregates(unittest.TestCase):
     def test_a_join_after_an_inner_join_reads_back(self):
         self.assertEqual(
             self.settles("SELECT t.g, u.v, t2.w FROM t JOIN u ON t.g = u.g JOIN t2 ON t.o = t2.w"),
-            "SELECT g, u.v, t2.w FROM t JOIN u USING (g) JOIN t2 ON t.o = t2.w",
+            "SELECT g, u.v, t2.w FROM t JOIN u USING (g) JOIN t2 ON o = t2.w",
+        )
+
+    def test_a_join_on_a_key_from_an_earlier_join(self):
+        self.assertEqual(
+            self.settles("SELECT t.g, u.v, t2.w FROM t JOIN u ON t.g = u.g JOIN t2 ON u.v = t2.a"),
+            "SELECT g, u.v, t2.w FROM t JOIN u USING (g) JOIN t2 ON v = t2.a",
         )
