@@ -1254,3 +1254,28 @@ class TestNinthSweepAggregates(unittest.TestCase):
             "SELECT n, o FROM t ORDER BY CASE WHEN n IS NULL THEN NULL"
             " ELSE CAST(COALESCE(n > 1, FALSE) AS INT) END ASC, n ASC, o ASC",
         )
+
+    def test_null_is_true_folds_under_not(self):
+        self.assertEqual(self.q("SELECT * FROM t WHERE NOT NULL IS TRUE"), "select from t where 1b")
+
+    def test_starts_with_is_written_as_the_like_read_back(self):
+        self.assertEqual(
+            self.settles("SELECT * FROM t WHERE STARTS_WITH(s, 'a_')"),
+            "SELECT * FROM t WHERE s LIKE 'a\\_%' ESCAPE '\\'",
+        )
+        self.assertEqual(
+            sqlglot.transpile(
+                "SELECT CASE WHEN STARTS_WITH(s, 'a') THEN s END AS c FROM t",
+                write="q, string_literals=string",
+            )[0],
+            sqlglot.transpile(
+                "SELECT CASE WHEN s LIKE 'a%' THEN s END AS c FROM t",
+                write="q, string_literals=string",
+            )[0],
+        )
+
+    def test_not_of_an_or_with_a_constant_reads_folded(self):
+        self.assertEqual(
+            self.read("select from t where not (0N>7)|n>1"),
+            "SELECT * FROM t WHERE TRUE AND (NOT COALESCE(n > 1, FALSE))",
+        )

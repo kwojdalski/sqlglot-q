@@ -171,6 +171,9 @@ QUERIES = [
     "SELECT n, FIRST_VALUE(x + 1) OVER (ORDER BY n) AS a, CAST(n > 1 AS VARCHAR) AS b FROM t",
     "SELECT n, o FROM t ORDER BY n > 1, n, o",
     "SELECT n, o FROM t ORDER BY n > 1 DESC NULLS FIRST, n, o",
+    "SELECT n FROM t WHERE NOT NULL IS TRUE",
+    "SELECT s, STARTS_WITH(s, 'a') AS a, ENDS_WITH(s, 'z') AS b FROM t",
+    "SELECT s FROM t WHERE STARTS_WITH(s, 'a_') OR ENDS_WITH(s, '_x')",
 ]
 
 ONE_WAY: set[str] = set()
@@ -193,6 +196,7 @@ def test_q_returns_what_duckdb_returns(answers, sql):
 
 # q read back: run in q and, as SQL, in DuckDB, the same rows.
 READ_RUN = [
+    "select from t where not (0N>7)|n>1",
     # A nullable high bound, and a within cast under not in a filter.
     "select c:`long$0 within (0;n) from t",
     "select from t where not `long$x within (ceiling 1;n+7)",

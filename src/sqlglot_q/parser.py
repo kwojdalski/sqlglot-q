@@ -2971,6 +2971,7 @@ BOOLEAN = (
     exp.Between,
     exp.Like,
     exp.ILike,
+    exp.Escape,  # s like "a_*" read with ESCAPE: a LIKE still
     exp.And,
     exp.Or,
     exp.Boolean,

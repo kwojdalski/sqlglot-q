@@ -25,8 +25,8 @@ CONTAINS = (exp.In, exp.Between, exp.Like, exp.ILike)
 
 
 def nullable(node: exp.Expr) -> bool:
-    while isinstance(node, exp.Paren):
-        node = node.this
+    while isinstance(node, (exp.Paren, exp.Lower, exp.Upper)):
+        node = node.this  # UPPER('a') is no null, as the writer has it
     if isinstance(node, (exp.Literal, exp.Boolean, exp.Interval)):
         return False
     if isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal):
@@ -173,7 +173,12 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
                 )
             return exp.Coalesce(this=node, expressions=[exp.true()])
     if isinstance(node, CONTAINS) and (
-        nullable(node.this) or (isinstance(node, exp.Between) and nullable(node.args["high"]))
+        nullable(node.this)
+        or (
+            isinstance(node, exp.Between)
+            and nullable(node.args["high"])
+            and not nullable(node.args["low"])
+        )
     ):
         # 0N in 1 2 and 0N within 1 3 are false in q, NULL in SQL; so is
         # 0 within (0;0N), a null being below every value.
@@ -300,6 +305,8 @@ def negate(node: exp.Expr, filter: bool) -> exp.Expr:
     IS NOT DISTINCT FROM (= against a literal), as the writer spells them."""
     if isinstance(node, exp.Not):
         return bare_of(node.this)
+    if isinstance(node, exp.Boolean):
+        return exp.Boolean(this=not node.this)  # NOT FALSE is TRUE, as written
     if isinstance(node, exp.NullSafeEQ):
         return exp.NullSafeNEQ(this=node.this, expression=node.expression)
     if isinstance(node, exp.NullSafeNEQ):

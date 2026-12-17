@@ -656,6 +656,16 @@ class QGenerator(Generator):
         def unknowns(node: exp.Expr) -> exp.Expr:
             if isinstance(node, exp.Coalesce) and isinstance(unparen(node.this), exp.Boolean):
                 return unparen(node.this).copy()  # COALESCE(TRUE, ...) is TRUE
+            if (
+                isinstance(node, exp.Is)
+                and isinstance(node.expression, exp.Boolean)
+                and (
+                    isinstance(unparen(node.this), exp.Null)
+                    or null_cast(unparen(node.this))
+                    or null_condition(unparen(node.this))
+                )
+            ):
+                return exp.false()  # NULL IS TRUE, NULL IS FALSE: neither
             inner = unknowns(unparen(node.this)) if isinstance(node, exp.Not) else None
             if inner is not None and (
                 null_condition(inner) or isinstance(inner, exp.Null) or null_cast(inner)
@@ -2702,6 +2712,18 @@ def fold_not(node: exp.Expr) -> exp.Expr:
         inner = unparen(node.this).copy()  # NOT g NOT LIKE 'a%': g LIKE 'a%'
         inner.set("negate", None)
         return inner
+    if isinstance(node, (exp.StartsWith, exp.EndsWith)) and is_text(node.expression):
+        # STARTS_WITH(s, 'a') is s LIKE 'a%': one spelling, as read back
+        # (with ESCAPE where the text has a % or _ of its own).
+        text = node.expression.name
+        special = any(c in text for c in "%_\\")
+        if special:
+            text = "".join(f"\\{c}" if c in "%_\\" else c for c in text)
+        text = f"{text}%" if isinstance(node, exp.StartsWith) else f"%{text}"
+        like = exp.Like(this=node.this.copy(), expression=exp.Literal.string(text))
+        if not special:
+            return like
+        return exp.Escape(this=like, expression=exp.Literal.string("\\"))
     pattern = node.expression if isinstance(node, exp.ILike) else None
     if (
         isinstance(pattern, exp.Literal)
