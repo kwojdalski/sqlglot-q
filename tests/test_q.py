@@ -1620,3 +1620,17 @@ class TestNinthSweepAggregates(unittest.TestCase):
         sql = "SELECT o FROM t2 WHERE NOT (COALESCE('b' NOT IN ('x', 'y'), FALSE))"
         self.assertEqual(self.q(sql), "select o from t2 where `b in `x`y")
         self.settles(sql)
+
+    def test_the_guard_of_a_lifted_constant_reads_back(self):
+        sql = "SELECT a FROM t2 WHERE CAST(LENGTH('a') AS VARCHAR) NOT LIKE 'a%'"
+        self.assertEqual(
+            self.read(self.q(sql)),
+            "SELECT a FROM t2 WHERE NOT CAST(LENGTH('a') AS VARCHAR) LIKE 'a%'",
+        )
+        self.settles(sql)
+
+    def test_coalesce_of_a_never_unknown_condition_folds(self):
+        self.settles("SELECT a FROM u WHERE NOT (COALESCE(STARTS_WITH('x_y', 'a'), FALSE))")
+        self.assertEqual(
+            self.q("SELECT a FROM u WHERE COALESCE(1 > 2, TRUE)"), "select a from u where 1>2"
+        )

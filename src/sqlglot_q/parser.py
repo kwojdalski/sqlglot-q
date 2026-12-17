@@ -3277,8 +3277,15 @@ def guard_of(left: exp.Expr, right: exp.Expr) -> bool:
     left = bare(left)
     if not (isinstance(left, exp.Not) and isinstance(left.this, exp.Is)):
         return False
+    from sqlglot_q.canonical import strip_parens
+
+    def same(a: exp.Expr, b: exp.Expr) -> bool:
+        # (first f (enlist `a)) in the guard, f (enlist `a) under a lifted
+        # like: parenthesised differently, the same value.
+        return a == b or strip_parens(a.copy()) == strip_parens(b.copy())
+
     subject = bare(left.this.this)
-    if any(subject == o for o in operands(right)):
+    if any(same(subject, o) for o in operands(right)):
         return True
 
     # (not null lower g)&not (lower g) like "a*": the like is read as g ILIKE,

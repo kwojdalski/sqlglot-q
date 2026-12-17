@@ -719,8 +719,8 @@ class QGenerator(Generator):
                 and (
                     isinstance(unparen(node.this), (exp.Is, exp.NullSafeEQ, exp.NullSafeNEQ))
                     or (
-                        isinstance(unparen(node.this), exp.Not)
-                        and condition_like(unparen(node.this))
+                        condition_like(unparen(node.this))
+                        and not isinstance(unparen(node.this), exp.Boolean)
                         and not three_valued(node.this)
                     )
                 )
