@@ -1324,3 +1324,12 @@ class TestNinthSweepAggregates(unittest.TestCase):
             self.read("select c:avg n>1 from t"),
             "SELECT AVG(CAST(COALESCE(n > 1, FALSE) AS INT)) AS c FROM t",
         )
+
+    def test_a_comparison_group_key_has_no_unknown_group(self):
+        # q's x>n is 0b or 1b on every row: SQL's x > n would group its NULLs.
+        self.assertEqual(
+            self.read("select c:count i by k:x>n from t"),
+            "SELECT COALESCE(x > n, FALSE) OR ((n IS NULL) AND (NOT x IS NULL)) AS k,"
+            " COUNT(*) AS c FROM t GROUP BY COALESCE(x > n, FALSE)"
+            " OR ((n IS NULL) AND (NOT x IS NULL))",
+        )

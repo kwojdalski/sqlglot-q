@@ -359,6 +359,16 @@ def bare_of(node: exp.Expr) -> exp.Expr:
 
 def walk(node: exp.Expr) -> exp.Expr:
     """Every child, a filter where SQL keeps rows on it and a value elsewhere."""
+    group = node.args.get("group") if isinstance(node, exp.Select) else None
+    if group is not None:
+        # by k:x>n groups on q's boolean, which has no unknown: SQL's x > n
+        # would make a group of the NULLs. Its whole null form, in GROUP BY
+        # and in the select list alike, so the two stay one expression.
+        keys = [bare_of(k) for k in group.expressions]
+        for item in [*group.expressions, *node.expressions]:
+            value = bare_of(item.this if isinstance(item, exp.Alias) else item)
+            if value in keys and isinstance(value, ORDERED):
+                value.meta["q_operand"] = True
     for key, value in list(node.args.items()):
         if isinstance(node, exp.Update) and key == "expressions":
             # SET c = v: assignments, which sqlglot holds as EQ
