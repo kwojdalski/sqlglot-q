@@ -684,6 +684,26 @@ class QGenerator(Generator):
                 isinstance(node, exp.Coalesce)
                 and len(node.expressions) == 1
                 and isinstance(unparen(node.expressions[0]), exp.Boolean)
+                and isinstance(unparen(node.this), (exp.And, exp.Or))
+                and three_valued(unparen(node.this))
+            ):
+                # COALESCE(p AND q, TRUE): neither false; with FALSE, both
+                # true. Side by side, as the reader's De Morgan has it, so a
+                # filter's AND splits as the read-back one does.
+                inner = unparen(node.this)
+                sides = [
+                    exp.Coalesce(
+                        this=exp.Paren(this=x.copy()), expressions=[node.expressions[0].copy()]
+                    )
+                    for x in (inner.this, inner.expression)
+                ]
+                return type(inner)(
+                    this=exp.Paren(this=sides[0]), expression=exp.Paren(this=sides[1])
+                )
+            if (
+                isinstance(node, exp.Coalesce)
+                and len(node.expressions) == 1
+                and isinstance(unparen(node.expressions[0]), exp.Boolean)
                 and isinstance(unparen(node.this), (exp.Is, exp.NullSafeEQ, exp.NullSafeNEQ))
             ):
                 # COALESCE(a IS NULL, FALSE): IS is never unknown, so it is a
@@ -2646,6 +2666,27 @@ def constraints(node: exp.Expr) -> list[exp.Expr]:
         node = node.this
     if isinstance(node, exp.And):
         return [c for part in conjuncts(node) for c in constraints(part)]
+    from sqlglot_q.truth import three_valued
+
+    if (
+        isinstance(node, exp.NullSafeNEQ)
+        and three_valued(node.this)
+        and three_valued(node.expression)
+    ):
+        # (n > 1) IS DISTINCT FROM (o > 1): not both true, not both false,
+        # not both unknown. Three filters, as q's not of their | reads back.
+        a, b = node.this, node.expression
+        return [
+            exp.Not(
+                this=exp.Paren(
+                    this=exp.And(
+                        this=exp.Paren(this=exp.Is(this=a.copy(), expression=value)),
+                        expression=exp.Paren(this=exp.Is(this=b.copy(), expression=value.copy())),
+                    )
+                )
+            )
+            for value in (exp.true(), exp.false(), exp.Null())
+        ]
     if isinstance(node, exp.Not):
         inner = node.this
         while isinstance(inner, exp.Paren):
@@ -2746,6 +2787,21 @@ def fold_not(node: exp.Expr) -> exp.Expr:
         inner = unparen(node.this)
         kind = exp.NEQ if isinstance(inner, exp.EQ) else exp.EQ
         return kind(this=inner.this.copy(), expression=inner.expression.copy())
+    inner = unparen(node.this) if isinstance(node, exp.Not) else None
+    if (
+        isinstance(inner, exp.Coalesce)
+        and len(inner.expressions) == 1
+        and isinstance(unparen(inner.expressions[0]), exp.Boolean)
+        and unparen(inner.expressions[0]).this
+        and condition_like(unparen(inner.this))
+        and not isinstance(unparen(inner.this), (exp.Like, exp.ILike))
+        and q_comparison(inner) is None
+    ):
+        # (Not where it is q's own comparison, or like: the reader's form.)
+        # NOT COALESCE(c, TRUE) is where c is false: COALESCE(NOT c, FALSE),
+        # as the reader reads q's not of not.
+        negated = fold_not(exp.Not(this=exp.Paren(this=unparen(inner.this).copy())))
+        return exp.Coalesce(this=negated, expressions=[exp.false()])
     if isinstance(node, exp.Not) and unparen(node.this).args.get("negate"):
         inner = unparen(node.this).copy()  # NOT g NOT LIKE 'a%': g LIKE 'a%'
         inner.set("negate", None)

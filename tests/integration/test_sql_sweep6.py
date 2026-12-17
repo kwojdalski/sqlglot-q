@@ -174,6 +174,9 @@ QUERIES = [
     "SELECT n FROM t WHERE NOT NULL IS TRUE",
     "SELECT s, STARTS_WITH(s, 'a') AS a, ENDS_WITH(s, 'z') AS b FROM t",
     "SELECT s FROM t WHERE STARTS_WITH(s, 'a_') OR ENDS_WITH(s, '_x')",
+    "SELECT n, o FROM t WHERE COALESCE(n > 1 AND x < 3, TRUE)",
+    "SELECT n, o FROM t WHERE NOT COALESCE(n > 1, TRUE)",
+    "SELECT n, o FROM t WHERE (n > 1) IS DISTINCT FROM (x > 1)",
 ]
 
 ONE_WAY: set[str] = set()

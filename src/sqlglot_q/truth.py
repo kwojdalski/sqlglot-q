@@ -131,6 +131,16 @@ def holds(gen: QGenerator, node: exp.Expr) -> str:
         return f"{par(holds(gen, node.this))}{glyph}{par(holds(gen, node.expression))}"
     if isinstance(node, exp.Is):
         return gen.sql(node)
+    if (
+        isinstance(node, exp.Coalesce)
+        and len(node.expressions) == 1
+        and isinstance(node.expressions[0], exp.Boolean)
+        and node.expressions[0].this
+        and three_valued(node.this)
+    ):
+        # COALESCE(c, TRUE) kept where c is not false: not of all of it,
+        # parenthesised as the NOT COALESCE(.., FALSE) it reads back as is.
+        return f"not ({fails(gen, node.this)})"
     if isinstance(node, exp.In):
         if node.args.get("query") is None:
             values = [v for v in node.expressions if not isinstance(v, exp.Null)]

@@ -1362,3 +1362,23 @@ class TestNinthSweepAggregates(unittest.TestCase):
     def test_count_distinct_of_several_with_a_condition(self):
         back = self.settles("SELECT COUNT(DISTINCT g, n > 1) AS c FROM t")
         self.assertIn("CASE WHEN n IS NULL THEN NULL", back)
+
+    def test_coalesce_true_of_a_condition_settles_in_a_filter(self):
+        for sql in (
+            "SELECT n FROM t WHERE COALESCE(n > 1, TRUE) AND o > 1",
+            "SELECT n FROM t WHERE COALESCE(n > 1 AND o < 3, TRUE)",
+            "SELECT n FROM t WHERE NOT COALESCE(n > 1, TRUE)",
+        ):
+            self.settles(sql)
+        self.assertEqual(
+            self.q("SELECT n FROM t WHERE NOT COALESCE(n > 1, TRUE)"),
+            "select n from t where (not null n)&n<=1",
+        )
+
+    def test_is_distinct_from_of_conditions_in_a_filter_settles(self):
+        self.assertEqual(
+            self.q("SELECT n FROM t WHERE (n > 1) IS DISTINCT FROM (o > 1)"),
+            "select n from t where not ((n>1)&(o>1)),"
+            " not (((not null n)&n<=1)&((not null o)&o<=1)), not ((null n)&(null o))",
+        )
+        self.settles("SELECT n FROM t WHERE (n > 1) IS DISTINCT FROM (o > 1)")
