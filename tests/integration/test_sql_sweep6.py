@@ -297,7 +297,9 @@ READ_RUN = [
     "select from t where not (o>=n)|g=`a",
     "select from t where not (7>n)&g=`a",
     "select o, c:`long$3.5 within (?[3.5>=2i;3.5;-1];4.5) from t",
-    "select o, c:7 within (neg 0N;n) from t",
+    "select from t where not 7 within (neg 0N;n)",
+    "select a0:sum o where not 3.5>=-1 from t",
+    "select o from t where not (2i<1)|null 0n",
     'select o from t where (not null g)&not (upper upper g) like "*Z"',
 ]
 

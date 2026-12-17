@@ -1012,7 +1012,7 @@ class TestEighthSweepNullReading(unittest.TestCase):
         )
         self.assertEqual(
             self.read("select c:`long$2 within (o;2) from t"),
-            "SELECT CAST(COALESCE(o <= 2, TRUE) AND COALESCE(2 <= 2, FALSE) AS BIGINT) AS c FROM t",
+            "SELECT CAST(COALESCE(o <= 2, TRUE) AND (2 <= 2) AS BIGINT) AS c FROM t",
         )
         self.assertEqual(
             self.read("select c:o within (n;3) from t"), "SELECT o BETWEEN n AND 3 AS c FROM t"
@@ -1600,13 +1600,20 @@ class TestNinthSweepAggregates(unittest.TestCase):
         self.assertEqual(
             sql,
             "SELECT * FROM t WHERE CAST(COALESCE(CASE WHEN 3.5 >= 2 THEN 3.5 ELSE -1 END <= 3.5,"
-            " TRUE) AND COALESCE(3.5 <= 4.5, FALSE) AS BIGINT)",
+            " TRUE) AND (3.5 <= 4.5) AS BIGINT)",
         )
-        # A constant bound that is null: 7 within (0N;n) is 7<=n in q.
+        # A constant bound that is null, under not in a filter: q keeps
+        # the rows where 7<=n is false.
         self.assertEqual(
-            self.read("select c:7 within (neg 0N;n) from t"),
-            "SELECT COALESCE((-NULL) <= 7, TRUE) AND COALESCE(7 <= n, FALSE) AS c FROM t",
+            self.read("select from t where not 7 within (neg 0N;n)"),
+            "SELECT * FROM t WHERE NOT (COALESCE((-NULL) <= 7, TRUE) AND COALESCE(7 <= n, FALSE))",
         )
+        for q in (
+            "select c:v within (?[1>2;3.5;-1];4.5) from u",
+            "select c:not o within (abs 1;n) from t",
+        ):
+            sql = self.read(q)
+            self.assertEqual(self.read(self.q(sql)), sql)
         self.assertEqual(self.read(self.q(sql)), sql)
 
     def test_the_guard_of_a_twice_cased_column_reads_back(self):
@@ -1640,3 +1647,16 @@ class TestNinthSweepAggregates(unittest.TestCase):
             self.read(self.q("UPDATE t SET n = NULL WHERE n < 2")),
             "UPDATE t SET n = NULL WHERE n < 2",
         )
+
+    def test_not_of_a_literal_comparison_reads_flipped(self):
+        self.assertEqual(
+            self.read("select a0:sum o where not 3.5>=-1 from t"),
+            "SELECT COALESCE(SUM(o) FILTER(WHERE 3.5 < -1), 0) AS a0 FROM t",
+        )
+        for q in (
+            "exec x from t where not 2=7, 3.5<>abs n",
+            "exec abs `long$n from t where not (2i<1)|null 0n",
+            "select a1:min x by o from t where (null n^2)|not 7=7",
+        ):
+            sql = self.read(q)
+            self.assertEqual(self.read(self.q(sql)), sql)

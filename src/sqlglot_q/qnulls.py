@@ -104,6 +104,9 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
         while isinstance(inner, exp.Paren):
             inner = inner.this
         unguarded_in(inner)
+        flipped = flip_known(inner)
+        if flipped is not None:
+            return flipped
         # Where q keeps rows on it: as a value, two nullable sides are the
         # select list's convention, the comparison as it is.
         if filter and within_nullable(inner, False, negated=True):
@@ -156,6 +159,8 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
                 # makes null: its whole null form.)
                 return node
             return both_nullable(node, filter)
+        if not (nullable(node.this) or nullable(node.expression)):
+            return node  # 2=7: never unknown, nothing to decide
         if not result:
             return node if filter else exp.Coalesce(this=node, expressions=[exp.false()])
         if filter:
@@ -212,6 +217,7 @@ AGAINST_NULL = {
     exp.GTE: True,
 }
 FLIPPED = {exp.LT: exp.GT, exp.GT: exp.LT, exp.LTE: exp.GTE, exp.GTE: exp.LTE}
+NEGATED_Q = {exp.LT: exp.GTE, exp.GTE: exp.LT, exp.GT: exp.LTE, exp.LTE: exp.GT}
 
 
 def null_comparison(node: exp.Expr) -> exp.Expr:
@@ -303,9 +309,10 @@ def within_nullable(node: exp.Expr, filter: bool, negated: bool = False) -> bool
     # full form too, as for a comparison there.
     either = filter or negated or node.meta.get("q_operand")
     if not low.find(exp.Column, exp.Subquery, exp.Select):
-        # A computed constant bound, ?[c;3.5;-1] or neg 0N: null or not, the
-        # full form says what q does, where the writer takes it as nullable.
-        return nullable(low)
+        # A computed constant bound, ?[c;3.5;-1]: null or not, the full form
+        # says what q does, where the writer takes it as nullable. (In a
+        # select list the writer keeps BETWEEN as q's within.)
+        return bool(either) and nullable(low)
     return bool(either)
 
 
@@ -362,6 +369,19 @@ def where_list(cond: exp.Expr) -> exp.Expr:
     return exp.and_(*out) if changed or len(out) > 1 else cond
 
 
+def flip_known(node: exp.Expr) -> exp.Expr | None:
+    """NOT of a comparison of non-null values: not 3.5>=-1 is 3.5 < -1, as
+    the writer folds it; not 2=7 is q's 2<>7. None for any other."""
+    if (
+        isinstance(node, (*ORDERED, exp.EQ))
+        and not node.meta.get("guarded")
+        and not (nullable(node.this) or nullable(node.expression))
+    ):
+        kind = exp.NullSafeNEQ if isinstance(node, exp.EQ) else NEGATED_Q[type(node)]
+        return kind(this=node.this, expression=node.expression)
+    return None
+
+
 def negate(node: exp.Expr, filter: bool) -> exp.Expr:
     """NOT of a part already read: NOT NOT p is p, NOT IS DISTINCT FROM is
     IS NOT DISTINCT FROM (= against a literal), as the writer spells them."""
@@ -369,6 +389,9 @@ def negate(node: exp.Expr, filter: bool) -> exp.Expr:
         return bare_of(node.this)
     if isinstance(node, exp.Boolean):
         return exp.Boolean(this=not node.this)  # NOT FALSE is TRUE, as written
+    flipped = flip_known(node)
+    if flipped is not None:
+        return flipped
     if isinstance(node, exp.NullSafeEQ):
         return exp.NullSafeNEQ(this=node.this, expression=node.expression)
     if isinstance(node, exp.NullSafeNEQ):
