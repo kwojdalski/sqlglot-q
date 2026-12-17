@@ -278,6 +278,8 @@ READ_RUN = [
     "select o, c:`long$2 within (o;2) from t",
     'select s, c:s like "*" from t',
     'select from t where s like "*"',
+    # A key under by is the group's list of it.
+    "select k:g, c:count i by g from t",
 ]
 
 

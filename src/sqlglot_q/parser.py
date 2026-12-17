@@ -2704,12 +2704,21 @@ def unalias_key(key: exp.Expr) -> exp.Expr:
 
 def per_group(item: exp.Expr, keys: list[exp.Expr]) -> exp.Expr:
     """An item of select ... by with no aggregate is each group's values, a
-    list: SQL's ARRAY_AGG. (A key, or a constant, is one value.)"""
+    list: SQL's ARRAY_AGG. A key's column too: under by it is the group's
+    list of one value (select g by g has `a`a`a). (A constant is one value.)"""
     value = item.this if isinstance(item, exp.Alias) else item
-    # The key columns by name (a key may hold reader nodes with no SQL yet).
+    columns = list(value.find_all(exp.Column))
     names = {k.name for k in (unalias_key(k) for k in keys) if isinstance(k, exp.Column)}
     names |= {k.alias for k in keys if isinstance(k, exp.Alias)}
-    columns = [c for c in value.find_all(exp.Column) if c.name not in names]
+    own = item.alias if isinstance(item, exp.Alias) else value.name
+    if columns and own in names and not value.find(exp.AggFunc, exp.Window):
+        from sqlglot.errors import ParseError
+
+        # select g by g: the group's list of g, a column named as its key.
+        raise ParseError(
+            f"q: {own} under by is the group's list of it, a column named as its key:"
+            " SQL's result would have two of the name"
+        )
     if not columns or value.find(exp.AggFunc, exp.Window, exp.Select, exp.Subquery):
         return item
     if any(ANONYMOUS.get(a.name, ("", False))[1] for a in value.find_all(exp.Anonymous)):

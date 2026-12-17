@@ -1520,3 +1520,19 @@ class TestNinthSweepAggregates(unittest.TestCase):
         self.settles("SELECT n, n NOT IN (SELECT a FROM t2) AS f FROM t")
         with self.assertRaises(sqlglot.errors.ParseError):
             self.read("select n, f:n in exec a from t2 from t")
+
+    def test_a_key_under_by_is_the_groups_list(self):
+        self.assertEqual(
+            self.read("select k:g, c:count i by g from t"),
+            "SELECT g, ARRAY_AGG(g) AS k, COUNT(*) AS c FROM t GROUP BY g",
+        )
+        with self.assertRaises(sqlglot.errors.ParseError):
+            self.read("select g, c:count i by g from t")
+
+    def test_a_column_named_as_a_group_key_is_refused(self):
+        for sql in (
+            "SELECT g, COUNT(*) AS g FROM t GROUP BY g",
+            "SELECT g AS k, SUM(n) AS k FROM t GROUP BY g",
+        ):
+            with self.assertRaises(UnsupportedError):
+                sqlglot.transpile(sql, write="q", unsupported_level=ErrorLevel.RAISE)

@@ -39,3 +39,5 @@ select from trades where size=1 and side=0
 select from t where n in exec a from t2
 / refused: as a value too, n in exec a from t2 is 1b on a null n
 select n, f:n in exec a from t2 from t
+/ refused: g under by is the group's list of it (`a`a`a), named as its key
+select g, c:count i by g from t

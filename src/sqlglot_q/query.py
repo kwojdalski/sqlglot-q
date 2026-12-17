@@ -619,6 +619,14 @@ def grouped(
         names.append(name)
         computed.append((name, of_keys(expr, key_exprs)))
 
+    clash = sorted({n for n, _ in computed if n is not None and n in key_names})
+    if clash:
+        # SELECT g, COUNT(*) AS g ... GROUP BY g has two columns g: q's keyed
+        # table has one name a column, and its key's is taken.
+        return gen.refuse(
+            f"{clash[0]} names both a GROUP BY key and another column: q's result has one"
+            f" column of a name. Rename one"
+        ), []
     having = node.args.get("having")
     hidden: list[tuple[str, exp.Expr]] = []
     condition = None
