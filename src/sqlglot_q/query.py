@@ -407,6 +407,12 @@ def query(gen: QGenerator, node: exp.Select) -> str:
         if sort_source:
             src = f"({sort(sort_source, src, gen)})"
         distinct = " distinct" if node.args.get("distinct") else ""
+        from sqlglot_q.truth import three_valued
+
+        if distinct and any(three_valued(unalias(i)) for i in items):
+            # SELECT DISTINCT n > 1 keeps a row for its unknowns; q's boolean
+            # has none, and would merge them with the false ones.
+            return gen.refuse("DISTINCT of a condition that can be unknown has no q translation")
         excluded = items[0].args.get("except_") if star else None
         if excluded:
             # SELECT * EXCLUDE (a): every column but a.

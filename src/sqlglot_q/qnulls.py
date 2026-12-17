@@ -359,6 +359,12 @@ def bare_of(node: exp.Expr) -> exp.Expr:
 
 def walk(node: exp.Expr) -> exp.Expr:
     """Every child, a filter where SQL keeps rows on it and a value elsewhere."""
+    if isinstance(node, exp.Select) and node.args.get("distinct"):
+        # select distinct x>n: q's boolean has no unknown to keep a row for.
+        for item in node.expressions:
+            value = bare_of(item.this if isinstance(item, exp.Alias) else item)
+            if isinstance(value, ORDERED):
+                value.meta["q_operand"] = True
     group = node.args.get("group") if isinstance(node, exp.Select) else None
     if group is not None:
         # by k:x>n groups on q's boolean, which has no unknown: SQL's x > n

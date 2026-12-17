@@ -196,6 +196,7 @@ def test_q_returns_what_duckdb_returns(answers, sql):
 
 # q read back: run in q and, as SQL, in DuckDB, the same rows.
 READ_RUN = [
+    "select distinct k:x>n from t",
     "select c:count i by k:x>n from t",
     "select c:sum 1 by g from t",
     "select m:max n, c:sum 2 from t",

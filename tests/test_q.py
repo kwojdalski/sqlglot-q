@@ -1333,3 +1333,15 @@ class TestNinthSweepAggregates(unittest.TestCase):
             " COUNT(*) AS c FROM t GROUP BY COALESCE(x > n, FALSE)"
             " OR ((n IS NULL) AND (NOT x IS NULL))",
         )
+
+    def test_distinct_of_a_condition(self):
+        # SQL keeps a row for the unknowns; q's boolean has none.
+        with self.assertRaises(UnsupportedError):
+            sqlglot.transpile(
+                "SELECT DISTINCT n > 1 AS k FROM t", write="q", unsupported_level=ErrorLevel.RAISE
+            )
+        self.assertEqual(
+            self.read("select distinct k:x>n from t"),
+            "SELECT DISTINCT COALESCE(x > n, FALSE) OR ((n IS NULL) AND (NOT x IS NULL)) AS k"
+            " FROM t",
+        )
