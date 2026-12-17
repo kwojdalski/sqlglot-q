@@ -391,7 +391,9 @@ def walk(node: exp.Expr) -> exp.Expr:
                 node.set(key, faithful(value, filter=True))
                 continue
             if isinstance(value, (exp.Where, exp.Having)):
-                value.set("this", where_list(faithful(value.this, filter=True)))
+                cond = faithful(value.this, filter=True)
+                # A FILTER's WHERE is one q condition, not the writer's list.
+                value.set("this", cond if isinstance(node, exp.Filter) else where_list(cond))
                 continue
             if isinstance(node, exp.Join) and key == "on":
                 node.set(key, faithful(value, filter=True))

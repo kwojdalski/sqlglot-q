@@ -194,6 +194,9 @@ QUERIES = [
     "SELECT t.g, t.n, x.s FROM t JOIN t2 ON t.n = t2.w JOIN t x ON t2.w = x.o",
     "SELECT n FROM t WHERE NOT ((n IS NULL) IS TRUE)",
     "SELECT n, s FROM t WHERE NOT ((NOT (s LIKE 'a%')) IS TRUE)",
+    "SELECT MAX(o) FILTER (WHERE n > 1 AND (o > 1 AND x > 1)) AS m FROM t",
+    "SELECT COUNT(d) FILTER (WHERE COALESCE(CAST(NULL AS BOOLEAN), FALSE) IS TRUE) AS c FROM t",
+    "SELECT (s LIKE 'a%' OR COALESCE(NOT (TRUE), FALSE)) AS c0 FROM t",
 ]
 
 ONE_WAY: set[str] = set()
@@ -284,6 +287,7 @@ READ_RUN = [
     "select k:g, c:count i by g from t",
     # not of a guarded not keeps the rows its null side makes false.
     'select from t where not ((not null s)&not s like "a*")',
+    "select m:last asc o where (n>1)&((o>1)&(x>1)) from t",
 ]
 
 

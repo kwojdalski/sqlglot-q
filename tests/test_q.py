@@ -1556,3 +1556,23 @@ class TestNinthSweepAggregates(unittest.TestCase):
             "SELECT * FROM t WHERE NOT COALESCE(NOT s LIKE 'a%', FALSE)",
         )
         self.settles("SELECT n FROM t WHERE NOT ((NOT (s LIKE 'a%')) IS TRUE)")
+
+    def test_a_filter_condition_keeps_its_nesting(self):
+        self.assertEqual(
+            self.read("select last asc o where (n>1)&((o>1)&(x>1)) from t"),
+            "SELECT MAX(o) FILTER(WHERE (n > 1) AND ((o > 1) AND (x > 1))) FROM t",
+        )
+        self.settles("SELECT MAX(o) FILTER (WHERE n>1 AND (o>1 AND x>1)) FROM t")
+        self.settles("SELECT MAX(o) FILTER (WHERE FALSE AND (FALSE AND TRUE)) FROM t")
+
+    def test_a_never_true_constant_filter_is_0b(self):
+        sql = "SELECT COUNT(d) FILTER (WHERE COALESCE(CAST(NULL AS BOOLEAN), FALSE) IS TRUE) FROM t"
+        self.assertEqual(
+            self.q(sql), "select count ((d where 0b)) where not null ((d where 0b)) from t"
+        )
+        self.settles(sql)
+
+    def test_coalesce_of_not_of_a_literal_folds(self):
+        sql = "SELECT (s LIKE 'a%' OR COALESCE(NOT (TRUE), FALSE)) AS c0 FROM t"
+        self.assertEqual(self.q(sql), 'select c0:(s like "a*")|0b from t')
+        self.settles(sql)

@@ -22,7 +22,7 @@ import re
 from importlib import resources
 
 from sqlglot import exp
-from sqlglot.errors import ErrorLevel
+from sqlglot.errors import ErrorLevel, UnsupportedError
 from sqlglot.generator import Generator
 
 RESERVED = frozenset(json.loads(resources.files(__package__).joinpath("reserved.json").read_text()))
@@ -877,6 +877,8 @@ class QGenerator(Generator):
         tree = (
             super()
             .preprocess(expression)
+            # NOT TRUE first, so COALESCE(NOT TRUE, FALSE) folds as a literal.
+            .transform(deep(not_literal), copy=False)
             .transform(deep(unknowns), copy=False)
             .transform(deep(fold_not), copy=False)
         )
@@ -937,8 +939,16 @@ class QGenerator(Generator):
                 cond = where.this
                 from sqlglot_q.truth import null_condition
 
-                if (isinstance(cond, exp.Boolean) and not cond.this) or null_condition(cond):
-                    continue  # x where 0b is no row, as an unknown is written
+                if (
+                    (isinstance(cond, exp.Boolean) and not cond.this)
+                    or null_condition(cond)
+                    or (constant(cond) and self.never_true(cond))
+                ):
+                    # x where 0b is no row, as an unknown is written; so is a
+                    # constant that is never true, COALESCE(NULL, FALSE) IS
+                    # TRUE, read back as FALSE.
+                    where.set("this", exp.false())
+                    continue
                 if isinstance(cond, (exp.Boolean, exp.Null)) or constant(cond):
                     spread_cond = spread(cond)
                     if isinstance(spread_cond, Spread):
@@ -947,6 +957,19 @@ class QGenerator(Generator):
                         spread_cond.meta["condition"] = True
                     where.set("this", spread_cond)
         return tree
+
+    def never_true(self, cond: exp.Expr) -> bool:
+        """Whether q's text for the constant condition is 0b, tried without
+        recording a refusal: the generate pass reports its own."""
+        from sqlglot_q.truth import holds
+
+        saved = list(self.unsupported_messages)
+        try:
+            return holds(self, cond.copy()) == "0b"
+        except UnsupportedError:
+            return False
+        finally:
+            self.unsupported_messages[:] = saved
 
     # Dispatch -------------------------------------------------------------
 
@@ -2835,6 +2858,13 @@ def deep(rewrite):
         return new
 
     return go
+
+
+def not_literal(node: exp.Expr) -> exp.Expr:
+    """NOT TRUE is FALSE, NOT FALSE TRUE."""
+    if isinstance(node, exp.Not) and isinstance(unparen(node.this), exp.Boolean):
+        return exp.Boolean(this=not unparen(node.this).this)
+    return node
 
 
 def fold_not(node: exp.Expr) -> exp.Expr:
