@@ -2518,6 +2518,11 @@ def source_table(parser: Statement, source: exp.Expr) -> tuple[exp.Expr, list[ex
                 for k in keys
             ]
             join = exp.Join(this=right, on=conjunction(conds), side=side or None)
+            shared = [k for k in keys if k not in renamed]
+            if lname and shared:
+                # ON t.g = u.g beside the renamed key: g is a column of both
+                # tables in SQL, q's one column of the name the left side's.
+                right.meta["drops"] = [*(right.meta.get("drops") or []), *shared]
         else:
             using = [exp.to_identifier(k) for k in keys]
             join = exp.Join(

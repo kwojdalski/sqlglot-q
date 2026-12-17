@@ -1668,3 +1668,9 @@ class TestNinthSweepAggregates(unittest.TestCase):
         back = sqlglot.parse_one(q, read=string).sql()
         self.assertEqual(back, "SELECT COALESCE('ab' <= LEFT(s, 2), FALSE) AS c0 FROM t")
         self.assertEqual(sqlglot.transpile(back, write=string)[0], q)
+
+    def test_a_shared_key_beside_a_renamed_one_is_qualified(self):
+        sql = "SELECT a.g, b.v FROM t a JOIN u b ON a.o = b.v AND a.g = b.g"
+        back = self.read(self.q(sql))
+        self.assertEqual(back, "SELECT t.g, u.v FROM t JOIN u ON (t.o = u.v) AND (t.g = u.g)")
+        self.assertEqual(self.read(self.q(back)), back)
