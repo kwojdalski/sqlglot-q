@@ -1238,3 +1238,19 @@ class TestNinthSweepAggregates(unittest.TestCase):
             "SELECT CASE WHEN n IS NULL THEN NULL"
             " ELSE CAST(COALESCE(n > 1, FALSE) AS VARCHAR) END AS c FROM t",
         )
+
+    def test_group_by_a_condition_that_can_be_unknown_is_refused(self):
+        # SQL has a group for the unknown rows; q's boolean has no null.
+        with self.assertRaises(UnsupportedError):
+            sqlglot.transpile(
+                "SELECT COUNT(*) AS c FROM t GROUP BY n > 1",
+                write="q",
+                unsupported_level=ErrorLevel.RAISE,
+            )
+
+    def test_order_by_a_condition_sorts_unknowns_as_nulls(self):
+        self.assertEqual(
+            self.settles("SELECT n, o FROM t ORDER BY n > 1, n, o"),
+            "SELECT n, o FROM t ORDER BY CASE WHEN n IS NULL THEN NULL"
+            " ELSE CAST(COALESCE(n > 1, FALSE) AS INT) END ASC, n ASC, o ASC",
+        )

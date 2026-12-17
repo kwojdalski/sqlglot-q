@@ -169,6 +169,8 @@ QUERIES = [
     "SELECT COUNT(n > 1) FILTER (WHERE o > 1) AS c FROM t",
     "SELECT MODE(n > 1) AS a, ANY_VALUE(n > 1) AS b, ARG_MIN(g, n > 1) AS c FROM t",
     "SELECT n, FIRST_VALUE(x + 1) OVER (ORDER BY n) AS a, CAST(n > 1 AS VARCHAR) AS b FROM t",
+    "SELECT n, o FROM t ORDER BY n > 1, n, o",
+    "SELECT n, o FROM t ORDER BY n > 1 DESC NULLS FIRST, n, o",
 ]
 
 ONE_WAY: set[str] = set()

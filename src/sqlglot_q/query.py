@@ -562,6 +562,12 @@ def grouped(
 ) -> tuple[str, list[str | None]]:
     keys = [resolve(k, items) for k in node.args["group"].expressions]
     key_exprs = [unalias(k) for k in keys]
+    from sqlglot_q.truth import three_valued
+
+    if any(three_valued(k) for k in key_exprs):
+        # GROUP BY n > 1 has a group for the rows where it is unknown; q's
+        # boolean has no null, and would put them with the false ones.
+        gen.refuse("GROUP BY a condition that can be unknown has no q translation")
 
     # Name each by key: a column keeps its name, an expression takes the
     # alias it has in the select list, or a made-up one.

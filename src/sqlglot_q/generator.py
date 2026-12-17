@@ -731,6 +731,14 @@ class QGenerator(Generator):
                 else:
                     known = exp.Not(this=exp.Is(this=node.this.copy(), expression=exp.Null()))
                 return exp.Filter(this=exp.Count(this=exp.Star()), expression=exp.Where(this=known))
+            if isinstance(node, exp.Ordered) and three_valued(unparen(node.this)):
+                # ORDER BY n > 1 sorts the unknowns as NULLs; q's boolean has
+                # them as 0b. As an integer, false, true and null sort as SQL's.
+                ordered = node.copy()
+                ordered.set(
+                    "this", exp.Cast(this=unparen(node.this).copy(), to=exp.DataType.build("INT"))
+                )
+                return ordered
             value = node.this if isinstance(node, (exp.Min, exp.Max)) else None
             if isinstance(value, exp.Distinct) and len(value.expressions) == 1:
                 value = value.expressions[0]  # MAX(DISTINCT c) is MAX(c)
