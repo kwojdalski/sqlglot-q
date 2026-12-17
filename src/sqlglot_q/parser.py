@@ -3277,13 +3277,21 @@ def guard_of(left: exp.Expr, right: exp.Expr) -> bool:
     subject = bare(left.this.this)
     if any(subject == o for o in operands(right)):
         return True
+
     # (not null lower g)&not (lower g) like "a*": the like is read as g ILIKE,
     # and lower g is null exactly where g is.
+    def cased(x: exp.Expr) -> exp.Expr:
+        # upper upper g is null exactly where g is: the generator guards g.
+        x = bare(x)
+        while isinstance(x, (exp.Lower, exp.Upper)):
+            x = bare(x.this)
+        return x
+
     for o in operands(right):
         o = bare(o)
-        if isinstance(subject, (exp.Lower, exp.Upper)) and bare(subject.this) == o:
+        if isinstance(subject, (exp.Lower, exp.Upper)) and cased(subject) == cased(o):
             return True
-        if isinstance(o, (exp.Lower, exp.Upper)) and bare(o.this) == subject:
+        if isinstance(o, (exp.Lower, exp.Upper)) and cased(o) == subject:
             return True  # (not null g)&(upper g)<`b: the generator's guard
     return False
 

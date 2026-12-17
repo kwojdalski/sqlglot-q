@@ -197,6 +197,7 @@ QUERIES = [
     "SELECT MAX(o) FILTER (WHERE n > 1 AND (o > 1 AND x > 1)) AS m FROM t",
     "SELECT COUNT(d) FILTER (WHERE COALESCE(CAST(NULL AS BOOLEAN), FALSE) IS TRUE) AS c FROM t",
     "SELECT (s LIKE 'a%' OR COALESCE(NOT (TRUE), FALSE)) AS c0 FROM t",
+    "SELECT o FROM t WHERE UPPER(UPPER(g)) NOT LIKE '%Z'",
 ]
 
 ONE_WAY: set[str] = set()
@@ -292,6 +293,8 @@ READ_RUN = [
     "select from t where not (o>=n)&1b",
     "select from t where not (o>=n)|g=`a",
     "select from t where not (7>n)&g=`a",
+    "select o, c:`long$3.5 within (?[3.5>=2i;3.5;-1];4.5) from t",
+    'select o from t where (not null g)&not (upper upper g) like "*Z"',
 ]
 
 

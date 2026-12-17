@@ -1593,3 +1593,20 @@ class TestNinthSweepAggregates(unittest.TestCase):
         ):
             sql = self.read(q)
             self.assertEqual(self.read(self.q(sql)), sql)
+
+    def test_within_of_a_computed_constant_low_bound_settles(self):
+        q = "select from t where `long$3.5 within (?[3.5>=2i;3.5;-1];4.5)"
+        sql = self.read(q)
+        self.assertEqual(
+            sql,
+            "SELECT * FROM t WHERE CAST(COALESCE(3.5 BETWEEN CASE WHEN 3.5 >= 2 THEN 3.5"
+            " ELSE -1 END AND 4.5, FALSE) AS BIGINT)",
+        )
+        self.assertEqual(self.read(self.q(sql)), sql)
+
+    def test_the_guard_of_a_twice_cased_column_reads_back(self):
+        sql = "SELECT o FROM t WHERE UPPER(UPPER(g)) NOT LIKE '%z'"
+        self.assertEqual(
+            self.read(self.q(sql)), "SELECT o FROM t WHERE NOT UPPER(UPPER(g)) LIKE '%z'"
+        )
+        self.settles(sql)

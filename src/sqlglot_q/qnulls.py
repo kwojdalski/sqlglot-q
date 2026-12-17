@@ -193,6 +193,14 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
             and nullable(node.args["high"])
             and not nullable(node.args["low"])
         )
+        or (
+            # A computed constant low bound, 3.5 within (?[c;3.5;-1];4): no
+            # null, as ceiling 1 is not; decided, as the writer would
+            # otherwise take it for one that can be.
+            isinstance(node, exp.Between)
+            and nullable(node.args["low"])
+            and not node.args["low"].find(exp.Column, exp.Subquery, exp.Select)
+        )
     ):
         # 0N in 1 2 and 0N within 1 3 are false in q, NULL in SQL; so is
         # 0 within (0;0N), a null being below every value.
