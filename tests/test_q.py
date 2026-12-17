@@ -1511,3 +1511,12 @@ class TestNinthSweepAggregates(unittest.TestCase):
             "SELECT g, u.v, ROW_NUMBER() OVER (PARTITION BY g ORDER BY t.n ASC) AS r"
             " FROM t JOIN u USING (g)",
         )
+
+    def test_subquery_in_as_a_value_is_guarded(self):
+        q1 = self.q("SELECT n, n IN (SELECT a FROM t2) AS f FROM t")
+        self.assertTrue(q1.startswith("select n, f:(not null n)&"))
+        q2 = self.q("SELECT n, n NOT IN (SELECT a FROM t2) AS f FROM t")
+        self.assertIn("&not any null (exec x from (select x:a from t2))", q2)
+        self.settles("SELECT n, n NOT IN (SELECT a FROM t2) AS f FROM t")
+        with self.assertRaises(sqlglot.errors.ParseError):
+            self.read("select n, f:n in exec a from t2 from t")

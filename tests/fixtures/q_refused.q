@@ -37,3 +37,5 @@ select from trades where size=1 and side=0
 / refused: q's in finds a null n among a's nulls (0N in 10 0N is 1b), where
 / SQL's n IN (SELECT a ...) never holds on a null: guard it, (not null n)&
 select from t where n in exec a from t2
+/ refused: as a value too, n in exec a from t2 is 1b on a null n
+select n, f:n in exec a from t2 from t

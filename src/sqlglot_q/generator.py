@@ -1304,6 +1304,17 @@ class QGenerator(Generator):
         return f"{MOD}[{self.sql(node.this)};{self.sql(node.expression)}]"
 
     def not_sql(self, node: exp.Not) -> str:
+        inner = unparen(node.this)
+        if (
+            isinstance(inner, exp.In)
+            and inner.args.get("query") is not None
+            and not isinstance(inner.this, exp.Tuple)
+        ):
+            from sqlglot_q.truth import fails
+
+            # NOT x IN (SELECT ...): where it is false, never on a null x or
+            # once the subquery has a null, as a filter has it.
+            return fails(self, inner)
         decided_ = decided(node.this)
         if decided_ is not None and (
             isinstance(unparen(decided_[0]), exp.Connector)
@@ -1330,7 +1341,7 @@ class QGenerator(Generator):
             return holds(self, node.this) if node.expression.this else fails(self, node.this)
         return self.refuse("IS is only translated for IS NULL, IS TRUE and IS FALSE")
 
-    def in_sql(self, node: exp.In) -> str:
+    def in_sql(self, node: exp.In, raw: bool = False) -> str:
         items = node.expressions
         kinds = {
             "." in i.this or "e" in i.this.lower()
@@ -1358,7 +1369,14 @@ class QGenerator(Generator):
                 return f"{TUPLE_IN}[({values});({self.sql(select)})]"
             if len(select.expressions) != 1:
                 return self.refuse("IN (SELECT ...) needs exactly one column")
-            return f"{IN_ANY}[{self.sql(node.this)};{self.in_values(node)}]"
+            text = f"{IN_ANY}[{self.sql(node.this)};{self.in_values(node)}]"
+            if raw or null_free(query):
+                return text
+            from sqlglot_q.truth import guarded
+
+            # A subquery can hold a null, and 0N in (...;0N) is true: SQL's
+            # NULL IN (...) never is.
+            return guarded(self, [node.this], text)
         return f"{subject} in {self.vector(node.expressions)}"
 
     def in_values(self, node: exp.In) -> str:

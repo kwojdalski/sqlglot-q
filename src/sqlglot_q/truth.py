@@ -153,7 +153,7 @@ def holds(gen: QGenerator, node: exp.Expr) -> str:
         if isinstance(node.this, exp.Tuple):
             return gen.sql(node)  # TUPLE_IN keeps nulls out itself
         # A subquery can hold a null, and 0N in (...;0N) is true.
-        return guarded(gen, [node.this], gen.sql(node))
+        return guarded(gen, [node.this], gen.in_sql(node, raw=True))
     if isinstance(node, exp.Between):
         # x within (lo;hi) is x>=lo & x<=hi: a null lo makes x>=lo true,
         # and then a null x too; a null x or hi alone already fails.
@@ -304,7 +304,7 @@ def fails(gen: QGenerator, node: exp.Expr) -> str:
         if isinstance(node.this, exp.Tuple):
             return gen.refuse("(a, b) NOT IN (SELECT ...) has no q translation here")
         # x NOT IN (SELECT ...) is never true once the subquery has a null.
-        text = gen.sql(node)
+        text = gen.in_sql(node, raw=True)
         if text.startswith("'"):
             return text  # refused
         values = gen.in_values(node)

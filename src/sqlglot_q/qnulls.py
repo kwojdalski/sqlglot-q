@@ -97,14 +97,13 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
         return type(node)(
             this=faithful(node.this, filter), expression=faithful(node.expression, filter)
         )
-    if filter:
-        unguarded_in(node)
+    # (As a value too: 0N in (..;0N) is 1b, where SQL's NULL IN ... is not.)
+    unguarded_in(node)
     if isinstance(node, exp.Not):
         inner = node.this
         while isinstance(inner, exp.Paren):
             inner = inner.this
-        if filter:
-            unguarded_in(inner)
+        unguarded_in(inner)
         # Where q keeps rows on it: as a value, two nullable sides are the
         # select list's convention, the comparison as it is.
         if filter and within_nullable(inner, False, negated=True):
