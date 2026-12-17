@@ -817,6 +817,15 @@ class Statement:
             return Where_(this=arg)
         if word == "first" and isinstance(arg, Exec):
             return exp.Subquery(this=arg.this)
+        if (
+            word == "first"
+            and isinstance(bare(arg), (exp.Case, exp.Func, exp.Binary))
+            and not isinstance(bare(arg), exp.AggFunc)
+            and not arg.find(exp.Column, exp.AggFunc, exp.Star, exp.Select, exp.Subquery, *HELPERS)
+        ):
+            # first of a constant computed over lists of one (string mode's
+            # text CASE, whose literals are read bare already): the constant.
+            return bare(arg)
         if word == "first" and not arg.find(*HELPERS):
             # first (upper g) of a group: FIRST of it, the group's one value.
             return exp.First(this=literal(bare(arg)))
@@ -1725,6 +1734,20 @@ class Statement:
             ]
             if all(isinstance(x, exp.Literal) and x.is_string for x in sides):
                 return exp.EQ(this=sides[0], expression=sides[1])
+        if op == "~" and any(isinstance(bare(x), (Chars, Enlisted)) for x in (left, right)):
+            other = right if isinstance(bare(left), (Chars, Enlisted)) else left
+            if not other.find(exp.Column, exp.AggFunc, exp.Select, exp.Subquery):
+                # "b"~f["Ab"]: a string matched whole against a constant one,
+                # nulls ("") matching too, as ~' is row by row.
+                sides = [
+                    literal(bare(x).this)
+                    if isinstance(bare(x), Enlisted) and isinstance(bare(x).this, Chars)
+                    else x
+                    for x in (left, right)
+                ]
+                match = exp.EQ(this=sides[0], expression=sides[1])
+                match.meta["match"] = True
+                return match
         if op == "~\\:":
             return exp.EQ(this=left, expression=literal(right))
         if op == "~'":
@@ -1734,6 +1757,8 @@ class Statement:
             match.meta["match"] = True
             return match
         if op == "in":
+            if isinstance(bare(left), Enlisted) and isinstance(bare(left).this, Chars):
+                left = literal(bare(left).this)  # enlist "a": the string a
             while isinstance(right, exp.Paren) and isinstance(right.this, (Exec, exp.Paren)):
                 right = right.this  # in (exec x from ...): parenthesised in a where list
             if isinstance(right, exp.Subquery):
@@ -1756,7 +1781,9 @@ class Statement:
             if not isinstance(right, Rows) or len(right.args["items"]) != 2:
                 self.fail("within takes two bounds")
             low, high = right.args["items"]
-            if any(b.find(exp.Column, exp.Null, exp.Subquery, exp.Select) for b in (low, high)):
+            if isinstance(bare(left), exp.Null) or any(
+                b.find(exp.Column, exp.Null, exp.Subquery, exp.Select) for b in (low, high)
+            ):
                 # A bound that can be null: q's null is below every value, so
                 # x within (0N;5) is x<=5, nulls too. It is two comparisons, read
                 # with q's nulls like any other (qnulls.faithful), unless the
@@ -3209,6 +3236,8 @@ def without_null_keys(node: exp.Expr, keys: list[str]) -> exp.Expr:
 
 def nullable_side(node: exp.Expr) -> bool:
     node = bare(node)
+    if isinstance(node, Enlisted):
+        node = bare(node.this)  # (enlist `abc), a constant lifted to a list
     if isinstance(node, (exp.Literal, exp.Boolean, Chars)):
         return False
     if isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal):

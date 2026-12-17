@@ -141,6 +141,9 @@ QUERIES = [
     "SELECT n FROM t WHERE n IN (NULLIF(1, 1), 3)",
     "SELECT COUNT(*) FILTER (WHERE FALSE) AS a, SUM(o) FILTER (WHERE NULL) AS b FROM t",
     "SELECT n FROM t WHERE NOT COALESCE(n IS NULL, FALSE) AND '' ILIKE '%'",
+    "SELECT s, s LIKE '%' AS a, s NOT LIKE '' AS b FROM t",
+    "SELECT v, NOT (ABS(v) IS NOT DISTINCT FROM v) AS c FROM u",
+    "SELECT n, o FROM t WHERE n IN (COALESCE(o - o, NULL), 1)",
 ]
 
 ONE_WAY: set[str] = set()
@@ -212,6 +215,11 @@ READ_RUN = [
     "select o, c:o in (abs -3;2) from t",
     "select from t where 0N within (o;3)",
     "select from t where n<>0N",
+    # a comparison with a null inside one; within under a cast; like "*".
+    "select from t where 0n>=?[1>=0n;1;o]",
+    "select o, c:`long$2 within (o;2) from t",
+    'select s, c:s like "*" from t',
+    'select from t where s like "*"',
 ]
 
 

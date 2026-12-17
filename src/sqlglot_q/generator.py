@@ -751,8 +751,8 @@ class QGenerator(Generator):
         tree = (
             super()
             .preprocess(expression)
-            .transform(unknowns, copy=False)
-            .transform(fold_not, copy=False)
+            .transform(deep(unknowns), copy=False)
+            .transform(deep(fold_not), copy=False)
         )
         return self.spread_constants(canonical(tree))
 
@@ -866,7 +866,8 @@ class QGenerator(Generator):
 
     @staticmethod
     def operand_text(node: exp.Expr, text: str) -> str:
-        return text if atomic(node) else f"({text})"
+        # A one-character string is enlist "a", no atom however literal it is.
+        return text if atomic(node) and not text.startswith("enlist ") else f"({text})"
 
     # Names and literals ---------------------------------------------------
 
@@ -2540,8 +2541,28 @@ def as_case(node: exp.Expr) -> exp.Case:
 
 
 def null_cast(node: exp.Expr) -> bool:
-    """CAST(NULL AS t): a NULL of a type."""
-    return isinstance(node, exp.Cast) and isinstance(node.this, exp.Null)
+    """CAST(NULL AS t): a NULL of a type, through casts of it too."""
+    if not isinstance(node, exp.Cast):
+        return False
+    inner = unparen(node.this)
+    return isinstance(inner, exp.Null) or null_cast(inner)
+
+
+def deep(rewrite):
+    """The rewrite, applied as well inside a node it makes: transform does not
+    visit the children of a replacement (x IN (COALESCE(o, NULL), 1) made
+    x = COALESCE(o, NULL) OR x = 1, whose COALESCE was never folded)."""
+
+    def go(node: exp.Expr) -> exp.Expr:
+        new = rewrite(node)
+        if new is not node and isinstance(new, exp.Expr):
+            for child in list(new.iter_expressions()):
+                done = child.transform(go, copy=False)
+                if done is not child:
+                    child.replace(done)
+        return new
+
+    return go
 
 
 def fold_not(node: exp.Expr) -> exp.Expr:
@@ -2550,6 +2571,13 @@ def fold_not(node: exp.Expr) -> exp.Expr:
         return exp.Boolean(this=not unparen(node.this).this)
     if isinstance(node, exp.Not) and isinstance(unparen(node.this), exp.Not):
         return fold_not(unparen(unparen(node.this).this).copy())
+    if isinstance(node, exp.Not) and isinstance(
+        unparen(node.this), (exp.NullSafeEQ, exp.NullSafeNEQ)
+    ):
+        # NOT a IS NOT DISTINCT FROM b is a IS DISTINCT FROM b: q's <>.
+        inner = unparen(node.this)
+        kind = exp.NullSafeNEQ if isinstance(inner, exp.NullSafeEQ) else exp.NullSafeEQ
+        return kind(this=inner.this.copy(), expression=inner.expression.copy())
     if isinstance(node, exp.Not) and unparen(node.this).args.get("negate"):
         inner = unparen(node.this).copy()  # NOT g NOT LIKE 'a%': g LIKE 'a%'
         inner.set("negate", None)
@@ -2656,7 +2684,8 @@ def q_comparison(node: exp.Coalesce):
     if isinstance(cmp, (exp.Like, exp.ILike)):
         pattern = cmp.expression
         if isinstance(pattern, exp.Literal) and pattern.is_string and not pattern.this.strip("%"):
-            return None  # ` like "*" is 1b: '%' and '' match the null symbol
+            # ` like "*" is 1b: '%' and '' match the null symbol.
+            return cmp if want is True else None
     if isinstance(cmp, (*CONTAINS, exp.Escape)) and want is False:
         return cmp  # s LIKE p ESCAPE e too: 0N like is 0b
     return None

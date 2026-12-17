@@ -943,3 +943,77 @@ class TestEighthSweepReading(unittest.TestCase):
         self.assertEqual(
             self.read("select from t where n<>0N"), "SELECT * FROM t WHERE NOT n IS NULL"
         )
+
+
+class TestEighthSweepMore(Validator):
+    def test_null_tests_and_nested_rewrites(self):
+        # ` like "*" is 1b: LIKE '%' is true on a null there.
+        self.validate("SELECT g LIKE '%' AS c FROM t", 'select c:g like enlist "*" from t')
+        self.validate(
+            "SELECT NOT (ABS(v) IS NOT DISTINCT FROM v) AS c FROM u", "select c:(abs v)<>v from u"
+        )
+        # A rewrite's own children are rewritten: the IN's COALESCE(.., NULL).
+        self.validate(
+            "SELECT n IN (COALESCE(o - o, NULL), 1) AS c FROM t", "select c:(n=(o-o))|(n=1) from t"
+        )
+        self.validate(
+            "SELECT COALESCE(x, CAST(CAST(NULL AS BOOLEAN) AS INT)) AS c FROM t",
+            "select c:x from t",
+        )
+
+    def test_one_character_string_as_an_operand(self):
+        # enlist "b" in ... is enlist ("b" in ...), read right to left.
+        q = sqlglot.transpile(
+            "SELECT 'b' IN ('', 'b') AS c FROM u", write="q, string_literals=string"
+        )[0]
+        self.assertEqual(q, 'select c:{(count x)#y}[i;(enlist "b") in ("";enlist "b")] from u')
+
+
+class TestEighthSweepStringReading(unittest.TestCase):
+    dialect = "q, string_literals=string"
+
+    def round(self, sql: str) -> str:
+        q = sqlglot.transpile(sql, read="duckdb", write=self.dialect)[0]
+        return sqlglot.parse_one(q, read=self.dialect).sql("duckdb")
+
+    def test_constants_matched_whole_and_first_of_a_constant(self):
+        sql = "SELECT 1 AS c FROM t WHERE 'b' IS DISTINCT FROM SUBSTRING('Ab', 2)"
+        self.assertEqual(self.round(sql), sql)
+        self.assertEqual(
+            self.round("SELECT NULLIF('abc', 'z') IS NOT DISTINCT FROM UPPER(g) AS c FROM t"),
+            "SELECT CASE WHEN 'abc' = 'z' THEN NULL ELSE 'abc' END IS NOT DISTINCT FROM UPPER(g)"
+            " AS c FROM t",
+        )
+        self.assertEqual(
+            self.round("SELECT 'b' IN ('', 'b') AS c FROM u"), "SELECT 'b' IN ('', 'b') AS c FROM u"
+        )
+
+
+class TestEighthSweepNullReading(unittest.TestCase):
+    def read(self, q: str) -> str:
+        return sqlglot.parse_one(q, read="q").sql("duckdb")
+
+    def test_q_nulls_in_within_like_and_nested_comparisons(self):
+        self.assertEqual(
+            self.read("select from t where 0n>=?[1>=0n;1;o]"),
+            "SELECT * FROM t WHERE CASE WHEN TRUE THEN 1 ELSE o END IS NULL",
+        )
+        self.assertEqual(
+            self.read("select c:`long$2 within (o;2) from t"),
+            "SELECT CAST(COALESCE(o <= 2, TRUE) AND COALESCE(2 <= 2, FALSE) AS BIGINT) AS c FROM t",
+        )
+        self.assertEqual(
+            self.read("select c:o within (n;3) from t"), "SELECT o BETWEEN n AND 3 AS c FROM t"
+        )
+        self.assertEqual(
+            self.read('select c:s like "*" from t'), "SELECT COALESCE(s LIKE '%', TRUE) AS c FROM t"
+        )
+        self.assertEqual(
+            self.read('select from t where s like "*"'),
+            "SELECT * FROM t WHERE (s LIKE '%') OR (s IS NULL)",
+        )
+        self.assertEqual(
+            self.read("select from t where 2>=7%?[`abc=`b;2;0N]"),
+            "SELECT * FROM t WHERE (2 >= (7 / CASE WHEN 'abc' = 'b' THEN 2 END))"
+            " OR ((7 / CASE WHEN 'abc' = 'b' THEN 2 END) IS NULL)",
+        )

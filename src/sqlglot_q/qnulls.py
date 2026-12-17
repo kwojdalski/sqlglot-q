@@ -153,6 +153,24 @@ def faithful(node: exp.Expr, filter: bool = False) -> exp.Expr:
         if nullable(test.this) and not filter:
             return exp.Coalesce(this=node, expressions=[exp.false()])
         return node
+    if (
+        isinstance(node, exp.Between)
+        and nullable(node.this)
+        and nullable(node.args["low"])
+        and not filter
+    ):
+        # x within (lo;hi) with x and lo nullable: 0N within (0N;1) is 1b.
+        # As a value, two nullable sides are the select list's convention.
+        return node
+    if isinstance(node, (exp.Like, exp.ILike)) and nullable(node.this):
+        pattern = node.expression
+        if isinstance(pattern, exp.Literal) and pattern.is_string and not pattern.this.strip("%"):
+            # ` like "*" is 1b: the null symbol is the empty one.
+            if filter:
+                return exp.Or(
+                    this=node, expression=exp.Is(this=node.this.copy(), expression=exp.Null())
+                )
+            return exp.Coalesce(this=node, expressions=[exp.true()])
     if isinstance(node, CONTAINS) and nullable(node.this):
         # 0N in 1 2 and 0N within 1 3 are false in q, NULL in SQL
         return node if filter else exp.Coalesce(this=node, expressions=[exp.false()])
@@ -184,7 +202,7 @@ def null_comparison(node: exp.Expr) -> exp.Expr:
             return node
         if isinstance(x, exp.Null):
             return exp.Boolean(this=isinstance(node, exp.NullSafeEQ))  # 0N=0N
-        test = exp.Is(this=x.copy(), expression=exp.Null())
+        test = exp.Is(this=x.copy().transform(null_comparison), expression=exp.Null())
         return test if isinstance(node, exp.NullSafeEQ) else exp.Not(this=test)
     if type(node) not in AGAINST_NULL:
         return node
@@ -197,8 +215,16 @@ def null_comparison(node: exp.Expr) -> exp.Expr:
     result = AGAINST_NULL[kind]
     if isinstance(result, bool):
         return exp.Boolean(this=result)
-    test = exp.Is(this=x.copy(), expression=exp.Null())
+    # transform does not visit a replacement's children: x's own comparisons
+    # with a null are read here.
+    test = exp.Is(this=x.copy().transform(null_comparison), expression=exp.Null())
     return test if result == "null" else exp.Not(this=test)
+
+
+def unparen_(node: exp.Expr) -> exp.Expr:
+    while isinstance(node, exp.Paren):
+        node = node.this
+    return node
 
 
 def within_nullable(node: exp.Expr, filter: bool, negated: bool = False) -> bool:
@@ -208,9 +234,12 @@ def within_nullable(node: exp.Expr, filter: bool, negated: bool = False) -> bool
     ):
         return False
     low, high = node.args["low"], node.args["high"]
-    if any(isinstance(x, exp.Null) for x in (node.this, low, high)):
+    if any(isinstance(unparen_(x), exp.Null) for x in (node.this, low, high)):
         return True  # 0N within (lo;hi) too: a null is below every value
-    return (filter or negated) and bool(low.find(exp.Column, exp.Subquery, exp.Select))
+    # Under a cast or arithmetic q's boolean is a number, never null: the
+    # full form too, as for a comparison there.
+    either = filter or negated or node.meta.get("q_operand")
+    return bool(either) and bool(low.find(exp.Column, exp.Subquery, exp.Select))
 
 
 def expand_within(node: exp.Expr, filter: bool) -> exp.Expr:
@@ -312,7 +341,7 @@ def walk(node: exp.Expr) -> exp.Expr:
             if isinstance(node, exp.Join) and key == "on":
                 node.set(key, faithful(value, filter=True))
                 continue
-            if isinstance(node, OPERAND_OF) and isinstance(bare_of(value), ORDERED):
+            if isinstance(node, OPERAND_OF) and isinstance(bare_of(value), (*ORDERED, exp.Between)):
                 bare_of(value).meta["q_operand"] = True
             node.set(key, faithful(value))
         elif isinstance(value, list):

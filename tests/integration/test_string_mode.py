@@ -143,6 +143,12 @@ QUERIES = [
     # not w~'v is IS DISTINCT FROM; GREATEST of a GREATEST with a number is |.
     "SELECT a, w IS DISTINCT FROM v AS x, GREATEST(GREATEST(a, 1), a) AS y FROM s",
     "SELECT a, NOT CAST(NULL AS BOOLEAN) AS x FROM s",
+    # One-character strings as operands; a constant matched whole; || with
+    # a constant that can be NULL.
+    "SELECT a, 'b' IN ('', 'b') AS x, 'z' IN ('', 'b') AS y FROM s",
+    "SELECT a FROM s WHERE 'b' IS DISTINCT FROM SUBSTRING('Ab', 2)",
+    "SELECT a, NULLIF('abc', 'z') IS NOT DISTINCT FROM UPPER(w) AS x FROM s",
+    "SELECT a, w || NULLIF('a', v) AS x, LEFT(NULL, 2) || w AS y FROM s",
 ]
 
 
