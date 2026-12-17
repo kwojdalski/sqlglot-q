@@ -716,10 +716,18 @@ class QGenerator(Generator):
                 isinstance(node, exp.Coalesce)
                 and len(node.expressions) == 1
                 and isinstance(unparen(node.expressions[0]), exp.Boolean)
-                and isinstance(unparen(node.this), (exp.Is, exp.NullSafeEQ, exp.NullSafeNEQ))
+                and (
+                    isinstance(unparen(node.this), (exp.Is, exp.NullSafeEQ, exp.NullSafeNEQ))
+                    or (
+                        isinstance(unparen(node.this), exp.Not)
+                        and condition_like(unparen(node.this))
+                        and not three_valued(node.this)
+                    )
+                )
             ):
                 # COALESCE(a IS NULL, FALSE): IS is never unknown, so it is a
-                # IS NULL, written the one way.
+                # IS NULL, written the one way; so is NOT 'b' IN ('x'), and
+                # NOT of it then folds as NOT NOT.
                 return unparen(node.this).copy()
             if isinstance(node, exp.Coalesce):
                 # COALESCE(NULL, x) is x: a NULL argument never decides it.

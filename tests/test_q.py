@@ -1610,3 +1610,8 @@ class TestNinthSweepAggregates(unittest.TestCase):
             self.read(self.q(sql)), "SELECT o FROM t WHERE NOT UPPER(UPPER(g)) LIKE '%z'"
         )
         self.settles(sql)
+
+    def test_coalesce_of_a_never_unknown_not_folds(self):
+        sql = "SELECT o FROM t2 WHERE NOT (COALESCE('b' NOT IN ('x', 'y'), FALSE))"
+        self.assertEqual(self.q(sql), "select o from t2 where `b in `x`y")
+        self.settles(sql)
