@@ -718,6 +718,9 @@ class QGenerator(Generator):
                     # Every argument null: the result is the typed one, if any.
                     typed = [a for a in args if null_cast(a)]
                     return (typed or [exp.Null()])[0].copy()
+                if isinstance(unparen(kept[0]), exp.Boolean):
+                    # COALESCE(COALESCE(NULL, FALSE), x): its first, folded.
+                    return unparen(kept[0]).copy()
                 if len(kept) < len(args):
                     if len(kept) == 1:
                         return kept[0].copy()
@@ -1715,10 +1718,10 @@ class QGenerator(Generator):
         if not self.symbols:
             # || is NULL when a side is; a null string is the empty one.
             guards = [self.is_null(self.sql(c)) for c in columns]
-            guard = guards[0] if len(guards) == 1 else "|".join(f"({g})" for g in guards)
+            guard = nested_or(guards)
             return f'{TEXT_PICK}[{guard};(count i)#enlist "";{text}]'
         guards = [f"null {self.sql(c)}" for c in columns]
-        guard = guards[0] if len(guards) == 1 else "|".join(f"({g})" for g in guards)
+        guard = nested_or(guards)
         empty = "`" if self.symbols else '""'
         return f"?[{guard};{empty};{text}]"
 
@@ -2065,6 +2068,18 @@ class QGenerator(Generator):
             # ?[...] does not mix a long null into a symbol column.
             if known is None:
                 return "0N"
+            if (
+                self.symbols
+                and isinstance(unparen(known), exp.DPipe)
+                and any(
+                    not isinstance(p, exp.Literal) and (not constant(p) or maybe_null(p))
+                    for p in flatten_dpipe(unparen(known))
+                )
+            ):
+                # a || b, written ?[null a;`;...] and read back as a CASE whose
+                # first value is '': the null of that, so NULLIF(a || b, c)
+                # settles.
+                known = exp.Literal.string("")
             if (
                 isinstance(known, (exp.Literal, exp.Boolean))
                 or atomic_literal(known)
@@ -2929,6 +2944,15 @@ def q_comparison(node: exp.Coalesce):
 
 def atomic_literal(node: exp.Expr) -> bool:
     return isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal)
+
+
+def nested_or(guards: list[str]) -> str:
+    """(a)|((b)|(c)): q's | of several, nested as the reader reads a|b|c
+    (right to left) and the OR it reads is written back."""
+    text = guards[-1]
+    for g in reversed(guards[:-1]):
+        text = f"({g})|({text})"
+    return text
 
 
 def flatten_dpipe(node: exp.Expr) -> list[exp.Expr]:

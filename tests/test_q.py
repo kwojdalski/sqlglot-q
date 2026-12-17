@@ -1382,3 +1382,29 @@ class TestNinthSweepAggregates(unittest.TestCase):
             " not (((not null n)&n<=1)&((not null o)&o<=1)), not ((null n)&(null o))",
         )
         self.settles("SELECT n FROM t WHERE (n > 1) IS DISTINCT FROM (o > 1)")
+
+    def test_grouped_filter_naming_the_key(self):
+        self.assertEqual(
+            self.q("SELECT g, COUNT(*) FILTER (WHERE g = 'a') AS h FROM t GROUP BY g"),
+            "0!select h:count i where g=`a by g from t",
+        )
+        self.settles("SELECT g FROM t GROUP BY g HAVING SUM(n) FILTER (WHERE UPPER(g) = 'A') > 1")
+
+    def test_nested_coalesce_of_a_boolean_folds(self):
+        self.assertEqual(
+            self.q(
+                "SELECT COALESCE(COALESCE(CAST(NULL AS BOOLEAN), FALSE), FALSE) AND g = 'a'"
+                " AS c FROM t"
+            ),
+            self.q("SELECT FALSE AND g = 'a' AS c FROM t"),
+        )
+
+    def test_three_part_concat_guard_settles(self):
+        self.settles("SELECT g || s || CAST(o AS VARCHAR) AS c FROM t")
+        self.assertIn(
+            "?[(null g)|((null s)|(null o));`;",
+            self.q("SELECT g || s || o AS c FROM t"),
+        )
+
+    def test_nullif_of_a_concat_settles(self):
+        self.settles("SELECT NULLIF(s || 'x', g) AS c FROM t")

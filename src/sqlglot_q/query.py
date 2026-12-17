@@ -688,9 +688,11 @@ def of_keys(expr: exp.Expr, keys: list[exp.Expr]) -> exp.Expr:
         # The largest part of only keys, no aggregate: its first, one value
         # a group (LENGTH(g) + COUNT(*): FIRST(LENGTH(g)) + COUNT(*)). An
         # aggregate, a window or a query is left whole.
-        if isinstance(node, (exp.AggFunc, exp.Window, exp.Subquery, exp.Select)):
+        # (A FILTER is its aggregate's: its WHERE reads the group's rows.)
+        whole = (exp.AggFunc, exp.Filter, exp.WithinGroup, exp.Window, exp.Subquery, exp.Select)
+        if isinstance(node, whole):
             return node
-        if node.find(exp.AggFunc, exp.Window, exp.Subquery, exp.Select):
+        if node.find(*whole):
             for key, child in list(node.args.items()):
                 if isinstance(child, exp.Expr):
                     node.set(key, wrap_keys(child))
@@ -699,7 +701,7 @@ def of_keys(expr: exp.Expr, keys: list[exp.Expr]) -> exp.Expr:
             return node
         return exp.First(this=node) if keyed(node) else node
 
-    if isinstance(expr, exp.AggFunc):
+    if isinstance(expr, (exp.AggFunc, exp.Filter, exp.WithinGroup)):
         return expr
     return wrap_keys(expr.copy())
 

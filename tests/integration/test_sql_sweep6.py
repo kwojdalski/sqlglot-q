@@ -177,6 +177,11 @@ QUERIES = [
     "SELECT n, o FROM t WHERE COALESCE(n > 1 AND x < 3, TRUE)",
     "SELECT n, o FROM t WHERE NOT COALESCE(n > 1, TRUE)",
     "SELECT n, o FROM t WHERE (n > 1) IS DISTINCT FROM (x > 1)",
+    "SELECT g, COUNT(*) FILTER (WHERE g = 'a') AS h, SUM(n) FILTER (WHERE UPPER(g) = 'A') AS i"
+    " FROM t GROUP BY g",
+    "SELECT g FROM t GROUP BY g HAVING COUNT(n) FILTER (WHERE RIGHT(g, 2) NOT LIKE 'a%') > 1",
+    "SELECT COALESCE(COALESCE(CAST(NULL AS BOOLEAN), FALSE), FALSE) OR g = 'a' AS c FROM t",
+    "SELECT g || s || CAST(o AS VARCHAR) AS c, NULLIF(s || 'x', g) AS d FROM t",
 ]
 
 ONE_WAY: set[str] = set()
