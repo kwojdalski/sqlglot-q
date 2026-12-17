@@ -2902,7 +2902,14 @@ def inserted(parser: Statement, table: exp.Expr, values: exp.Expr) -> exp.Expr:
     if is_query(values):
         return exp.Insert(this=target, expression=values)
     if isinstance(values, TableLiteral):
-        cols = [r.args["items"] if isinstance(r, Rows) else [r] for r in values.args["values"]]
+        cols = [
+            r.args["items"]
+            if isinstance(r, Rows)
+            else [r.this]  # ([] g:enlist `z): one row
+            if isinstance(r, Enlisted) and not isinstance(r.this, Rows)
+            else [r]
+            for r in values.args["values"]
+        ]
         rows = [exp.Tuple(expressions=list(r)) for r in zip(*cols, strict=True)]
         schema = exp.Schema(
             this=target, expressions=[exp.to_identifier(c) for c in values.args["columns"]]

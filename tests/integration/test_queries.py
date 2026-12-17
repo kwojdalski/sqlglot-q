@@ -113,6 +113,7 @@ STATEMENTS = [
         "INSERT INTO t (a, b, c, d) VALUES (7, 'w', 7.5, 70), (8, 'v', 8.5, NULL)",
         "SELECT a, b, d FROM t",
     ),
+    ("INSERT INTO t (a, b) VALUES (9, 'z')", "SELECT a, b, d FROM t"),
     ("UPDATE t SET c = 0, d = a WHERE a > 4", "SELECT a, c, d FROM t"),
     ("DELETE FROM t WHERE b = 'x'", "SELECT a FROM t"),
 ]

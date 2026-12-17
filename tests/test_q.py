@@ -1441,3 +1441,7 @@ class TestNinthSweepAggregates(unittest.TestCase):
         self.assertNotIn(")^", q2)
         back = sqlglot.parse_one(q2, read=w).sql()
         self.assertEqual(sqlglot.transpile(back, write=w)[0], q2)
+
+    def test_one_row_insert_with_columns_reads_back(self):
+        q1 = self.q("INSERT INTO t (g, n) VALUES ('z', 9)")
+        self.assertEqual(self.read(q1), "INSERT INTO t (g, n) VALUES ('z', 9)")
