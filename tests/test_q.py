@@ -1705,3 +1705,14 @@ class TestNinthSweepAggregates(unittest.TestCase):
             self.read("select from t where `boolean$n"),
             "SELECT * FROM t WHERE n IS DISTINCT FROM 0",
         )
+
+    def test_is_true_of_a_never_unknown_condition_folds_in_a_select_list(self):
+        for sql in (
+            "SELECT NOT ((n IS DISTINCT FROM 1) IS TRUE) AS c FROM t",
+            "SELECT NOT ((n IS NOT DISTINCT FROM o) IS TRUE) AS c FROM t",
+            "SELECT ((n IS NULL) IS FALSE) AS c FROM t",
+        ):
+            self.settles(sql)
+        self.assertEqual(
+            self.q("SELECT NOT ((n IS DISTINCT FROM 1) IS TRUE) AS c FROM t"), "select c:n=1 from t"
+        )

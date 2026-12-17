@@ -678,6 +678,17 @@ class QGenerator(Generator):
             ):
                 # FALSE IS TRUE: a constant, as the reader reads q's 0b back.
                 return exp.Boolean(this=unparen(node.this).this == node.expression.this)
+            if (
+                isinstance(node, exp.Is)
+                and isinstance(node.expression, exp.Boolean)
+                and condition_like(unparen(node.this))
+                and not three_valued(node.this)
+                and not null_condition(unparen(node.this))
+            ):
+                # (n IS DISTINCT FROM 1) IS TRUE, never unknown: the condition
+                # itself (IS FALSE its NOT), so a NOT over it folds as one.
+                cond = unparen(node.this).copy()
+                return cond if node.expression.this else exp.Not(this=exp.Paren(this=cond))
             inner = unknowns(unparen(node.this)) if isinstance(node, exp.Not) else None
             if inner is not None and (
                 null_condition(inner) or isinstance(inner, exp.Null) or null_cast(inner)
